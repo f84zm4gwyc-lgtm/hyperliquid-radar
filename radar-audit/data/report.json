@@ -1,7 +1,7 @@
 {
   "window_hours": 24,
-  "first_capture_utc": "2026-11-28T20:09:52.053142+00:00",
-  "last_capture_utc": "2026-11-29T17:14:08.392376+00:00",
+  "first_capture_utc": "2026-11-29T01:15:56.158564+00:00",
+  "last_capture_utc": "2026-11-29T23:09:50.619397+00:00",
   "snapshots": 4,
   "observed_ready_snapshots": 0,
   "observed_unready_snapshots": 4,
@@ -11,7 +11,7 @@
   "max_gap_minutes": 503.58,
   "gaps_over_20min": 3,
   "uptime_reset_indications": 0,
-  "latest_reason": "ws_disconnected",
+  "latest_reason": "history_stale",
   "coverage": "SPARSE_SAMPLES_NOT_CONTINUOUS_UPTIME",
   "pnl_evaluated": false,
   "critical_note": "GitHub delays and Render sleep can cause invisible outages or missed signals."
