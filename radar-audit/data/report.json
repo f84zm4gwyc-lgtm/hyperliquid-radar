@@ -1,7 +1,7 @@
 {
   "window_hours": 24,
-  "first_capture_utc": "2026-12-16T22:35:17.975416+00:00",
-  "last_capture_utc": "2026-12-17T19:56:32.387047+00:00",
+  "first_capture_utc": "2026-12-17T02:46:01.583567+00:00",
+  "last_capture_utc": "2026-12-17T23:21:06.274783+00:00",
   "snapshots": 5,
   "observed_ready_snapshots": 5,
   "observed_unready_snapshots": 0,
