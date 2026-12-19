@@ -59,3 +59,30 @@ for tf in ['5m','15m','1h','4h']:
     snap.rows[-2]['s']='ETH'
     rejects(run)
 print("BTC short regressions passed")
+
+# A reflected market must give the inverse setup with the same risk distance.
+m=[b(100,105,103)]*24+[b(98,102,99),b(98,101,99)]
+bars['15m']=bars['4h']=m
+bars['5m']=m[-1:]
+def mirror(rows):
+    return [dict(x,h=2000-x['l'],l=2000-x['h'],c=2000-x['c']) for x in rows]
+for rejection in (False,True):
+    if rejection:
+        m[-4]=b(99,103,102)
+        m[-2:]=[b(100,105.1,101),b(97,101,98)]
+        bars['5m']=m[-1:]
+    inverse = {tf:mirror(v) for tf,v in bars.items()}
+    bullish = {'1h':{'hist':2,'previous':1}}
+    short=w.assess(bars,998,stats)
+    long=w.assess(inverse,1002,bullish,True)
+    assert short['active'] and long['active']
+    assert short['stop']+long['stop']==2000
+    assert long['resistances'][0]>1002 and short['supports'][0]<998
+    assert not w.assess(inverse,1002,stats,True)['active']
+    assert not w.assess(inverse,998,bullish,True)['active']
+    assert not w.assess(bars,998,bullish)['active']
+    assert not w.assess(bars,1002,stats)['active']
+flat=w.indicators([dict(h=102,l=98,c=100,v=10)]*200)
+assert flat['rsi']==50 and flat['ema20']==flat['ema50']==100 and flat['atr']==4
+assert flat['rvol']==1 and flat['k'] is None
+print('Long/short and indicator checks OK')
