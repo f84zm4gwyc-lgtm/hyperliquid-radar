@@ -5,6 +5,7 @@ from email.utils import parsedate_to_datetime
 from xml.etree import ElementTree as ET
 from aiohttp import ClientSession,ClientTimeout
 from engine import atr
+from focus import profile
 
 FEEDS={
  'Fed':('https://www.federalreserve.gov/feeds/press_all.xml','federalreserve.gov'),
@@ -74,18 +75,7 @@ def panel(bars,stats,sides,price,ask,cache,indicator):
         series[tf]=cache[tf][1]
     m=bars['15m']
     a=atr(m)
-    base=m[-26:-2]
-    plans=[]
-    for s,px in zip(sides,(ask,price)):
-        long=s['side']=='LONG'
-        sign=1 if long else -1
-        edge=max(b['h'] for b in base) if long else min(b['l'] for b in base)
-        level=s.get('level',edge)
-        zone=sorted([level,level+sign*a])
-        plans.append(dict(zone=zone,checks=[
-            'reason' in s,bool(s.get('confirm')),0<sign*(px-level)<=a,
-            sign*(bars['5m'][-1]['c']-level)>0,
-            bool(s['active'])]))
+    plans=[profile(bars,stats,s,px) for s,px in zip(sides,(ask,price))]
     return dict(series=series,plans=plans,band=a*.15)
 
 HTML=r"""
@@ -103,35 +93,59 @@ HTML=r"""
 #extras .check{margin:5px 0;font-size:14px}
 #extras .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px;margin:12px 0}
 #extras .box{padding:14px;border:1px solid var(--line);border-radius:12px;background:#0a141c}
+#extras .metrics,#extras .stories{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px;margin:12px 0}
+#extras .stories{grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr));gap:16px}
+#extras .story{display:flex;flex-direction:column;gap:14px;padding:20px;background:#101f29;border:1px solid #293d47;border-radius:14px;min-width:0}
+#extras .story:hover{border-color:#5ac9bc}
+#extras .story a{font-size:17px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+#extras .story small{margin-top:auto}
+#extras .story span,#extras .eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700}
+#extras .metrics b{display:block;font-size:clamp(17px,2vw,24px);margin:4px 0}
+#extras #lead{background:linear-gradient(120deg,#132935,#0e1e27);padding:20px;border-radius:14px;border:1px solid #2e4855}
+#extras #lead h2{font-size:clamp(23px,3vw,34px);line-height:1.2;margin:8px 0}
+#extras #lead p{margin:8px 0}
+#extras progress{width:100%;height:8px;accent-color:#52e0bd}
+#extras #sources{margin:16px 0;line-height:2;color:#aac0cb;font-size:13px}
+#extras details{margin:12px 0}#extras summary{cursor:pointer;color:#abccd7}
+#extras .check{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid #182a34}
+#extras .score{font-size:24px;font-weight:700}
+#rawV4{padding:10px 0;color:#a6bbc5}
+@media(max-width:540px){#extras .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#extras .box{padding:10px}#extras #lead{padding:14px}}
 </style>
-<nav id="tabs"><button data-tab="osc" aria-pressed="true">Stoch RSI</button><button data-tab="plan">Plan de trade</button><button data-tab="macro">BTC &amp; macro</button><button id="notify">Activer les alertes navigateur</button></nav>
+<nav id="tabs"><button data-tab="plan" aria-pressed="true">Plan de trade</button><button data-tab="osc">Stoch RSI</button><button data-tab="macro">BTC &amp; macro</button><button id="notify">Activer les alertes navigateur</button></nav>
 <div id="flash" role="status" class="gold"></div>
-<section id="osc">
+<section id="osc" hidden>
 <div class="row"><h2>Stoch RSI <small>14 · 14 · 3 · 3</small></h2><div id="frames">
 <button data-tf="5m">5 min</button> <button data-tf="15m" aria-pressed="true">15 min</button> <button data-tf="1h">1 h</button> <button data-tf="4h">4 h</button></div></div>
 <div class="row"><div id="readout"></div><small id="cross"></small></div>
 <svg id="plot" role="img" aria-label="Courbes stochastiques K et D des 72 dernières bougies clôturées"></svg>
 <small>Heure de Paris · Survole ou touche pour lire une clôture. Les seuils 20 et 80 ne déclenchent aucune alerte à eux seuls.</small>
 </section>
-<section id="plan" hidden>
-<div class="row"><h2>Préparation · simulation</h2><small>BTC perp · marge isolée · USDC</small></div>
-<div id="bands" class="pair"></div>
-<div class="row"><label>Marge disponible <input id="margin" type="number" min="10" max="100000" value="500"></label><label>Perte visée au SL <input id="risk" type="number" min="0.1" step="0.1" value="5"></label><label>Comparer à ×<input id="lev" type="number" min="1" max="40" value="20"></label></div>
+<section id="plan">
+<div id="lead"></div>
+<div class="row"><h2>Progression du scénario</h2><small>Critères observés · aucune probabilité calculée</small></div>
 <div id="ideas" class="pair"></div>
-<details><summary>Règles de notification et de dimensionnement</summary>
-<p>Deux possibilités en 15 min. Un rejet suivi de la rupture du dernier pivot, ou une cassure suivie d’un retest qui confirme le mouvement. En 1 h, la clôture doit franchir l’extrême de la bougie précédente ou l’histogramme MACD doit s’accentuer dans le bon sens. Prix dans la zone, clôture 5 min favorable, aucune invalidation observée, pivot cible disponible et stop compatible avec le filtre ×20 historique. Les bornes d’entrée excluent le pivot lui-même.</p>
-<p>Une notification navigateur par sens et clôture 15 min détectée si la page tourne et l’autorisation est accordée. Slack reste limité à une tentative de short par jour de Paris. Les alertes V4 restent expérimentales, même si le calcul ci-dessus déconseille l’entrée. Le Stoch RSI et les infos sont contextuels.</p>
-<p>Hypothèses de simulation modifiables. Budget initial de 5 USDC pour 500. Exposition déterminée par la perte visée, arrondie au cent-millième de BTC inférieur. Levier entier minimal permettant de couvrir cette taille avec 95 % de la marge. Abstention si le ratio net au premier objectif est inférieur à 1,5, si le risque dépasse 2 % de la marge ou si la liquidation est à moins d’un ATR 15 min au-delà du stop. Ces seuils expérimentaux ne sont pas validés.</p>
-<p>Frais de 0,045 % et glissement de 0,02 % par côté. Financement exclu. Liquidation indicative avec maintenance de 1,25 %, sans autre position. Le prix de référence peut différer du prix négocié et la perte réelle dépasser le budget. Les deux objectifs sont des sorties alternatives sur la totalité de la position.</p></details>
+<div id="bands" class="pair"></div>
+<div class="row"><b>Réglages de simulation</b><small>Marge isolée · USDC</small></div>
+<div class="row"><label>Marge disponible <input id="margin" type="number" min="10" max="100000" value="500"></label><label>Perte visée au SL <input id="risk" type="number" min="0.1" step="0.1" value="5"></label><label>Comparer à ×<input id="lev" type="number" min="1" max="40" value="20"></label></div>
+<details><summary>Quand le radar prévient-il ?</summary>
+<p>Préalerte dans les cinq premières minutes après une clôture 15 min. Il faut une cassure proche ou un rejet près du pivot, un volume d’au moins 1,2 fois sa moyenne, une direction 1 h confirmée par le prix ou le MACD et une clôture 4 h du bon côté de l’EMA 20. Sur Slack, une tentative par jour de Paris au maximum, espacée de huit heures de la précédente. Le short V4 a son propre quota journalier. Les alertes locales dépendent de la page ouverte. Elles sont facultatives et limitées à une préalerte par jour et une détection par heure.</p>
+<p>La bougie suivante doit confirmer le retest ou la rupture. Une détection V4 peut aussi apparaître sans préalerte. La simulation 12 h nécessite une détection V4 et au moins un appui du volume ou de la direction 4 h. Le Stoch RSI est indicatif. Une alerte ne vaut jamais consigne d’achat ou de vente.</p></details>
+<details><summary>Objectifs, risque et résultats historiques</summary>
+<p>Le stop simulé retient la plus grande distance entre l’invalidation V4 et un ATR horaire. TP1 et TP2 sont deux sorties alternatives pour 1,5 et 2,5 fois le risque net estimé. Ces objectifs théoriques peuvent dépasser des obstacles de prix. Le calcul se met à jour avec les cotations tant que le signal est valide. Il ne suit aucune position ouverte.</p>
+<p>Du 22 octobre au 19 décembre 2026, 17 gains nets sur 44 simulations au TP1 ou à la sortie après 12 h maximum, soit −14,36 USDC cumulés pour 5 USDC de risque visé à chaque fois. Rejeu aux clôtures 15 min, sans carnet historique, financement, liquidation ni filtre d’actualités. Résultat exploratoire négatif. Aucune probabilité individuelle validée.</p>
+<p>Levier entier minimal pour la taille arrondie au cent-millième de BTC inférieur et 95 % de marge utilisable. Aucune proposition si le budget dépasse 2 % de la marge ou si la liquidation est trop proche. Frais 0,045 % et glissement 0,02 % par côté. Maintenance indicative 1,25 %. La perte réelle peut dépasser le budget. Le comparateur utilise la totalité de la marge.</p></details>
 </section>
-<section id="macro" hidden><div class="row"><h2>Bitcoin &amp; banques centrales</h2><small id="when"></small></div>
-<p class="hint">Titres originaux des dernières 72 h. Filtrage par mots-clés pour la presse crypto. Vérifie le contexte avant toute décision. Couverture partielle, sans X ni calendrier prédictif.</p>
-<div id="sources"></div><div id="stories"></div>
+<section id="macro" hidden><div class="row"><h2>Le fil BTC &amp; macro</h2><small id="when"></small></div>
+<div id="sources"></div>
+<nav id="filters"><button data-filter="all" aria-pressed="true">Tout</button><button data-filter="btc">Bitcoin &amp; crypto</button><button data-filter="eco">Économie</button></nav>
+<div class="stories" id="stories"></div>
+<p class="hint">Titres originaux · 72 dernières heures · Actualisation automatique environ toutes les 5 min, page active. Le tri par mots-clés ne mesure ni la surprise économique ni l’effet sur le cours.</p>
 <div class="line"><small>Calendriers officiels · </small><a target="_blank" rel="noopener noreferrer" href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm">FOMC ↗</a> · <a target="_blank" rel="noopener noreferrer" href="https://www.bls.gov/schedule/">Inflation et emploi US ↗</a></div>
 </section></div>
 """
 JS=r"""
-let snap,tf='15m',tab='osc',alerts=false;
+let snap,tf='15m',tab='plan',alerts=false;
 const deskEl=id=>el(id), tabNames=['osc','plan','macro'];
 function choose(id,key,val){
  for(const b of el(id).querySelectorAll('button[data-'+key+']'))b.setAttribute('aria-pressed',String(b.dataset[key]===val))
@@ -170,34 +184,63 @@ function sizePlan(s,m,r,l,atr){
  const q=Math.floor(r/loss*1e5)/1e5,nom=q*entry,min=Math.max(1,Math.ceil(nom/(.95*m)));
  const liq=x=>entry*(1-sign/x)/(1-sign*.0125);
  const danger=x=>sign*(s.stop-liq(x))<atr;
- const why=r>m*.02?'Budget supérieur à 2 %':gain/loss<1.5?'Ratio net insuffisant':nom<10?'Taille trop faible':min>40?'Taille excessive':danger(min)?'Liquidation trop proche':'';
- return '<p>Entrée observée <b>'+usd(p)+'</b> · SL '+usd(s.stop)+'</p>'+s.levels.map((v,i)=>'TP'+(i+1)+' '+usd(v)+' · '+num(net(v)/loss,2)+' R net').join('<br>')+
- '<p class="'+(why?'gold':'up')+'">'+(why?'À l’écart · '+why:'Simulation · levier minimal ×'+min)+'</p>'+
- (why?'':'<div>'+num(q,5)+' BTC · marge '+num(nom/min,2)+'<br>SL −'+num(q*loss,2)+' USDC · liquidation ≈ '+usd(liq(min))+'<br>'+s.levels.map((v,i)=>'TP'+(i+1)+' +'+num(q*net(v),2)+' USDC').join(' · ')+'</div>')+
- '<p class="hint">Avec toute la marge à ×'+l+' · exposition '+usd(m*l)+' · perte théorique au SL '+num(m*l*loss/entry,2)+' USDC · liquidation ≈ '+usd(liq(l))+'</p>'+
- (sign*(s.stop-liq(l))<=0?'<strong class="down">Liquidation possible avant le stop</strong>':danger(l)?'<strong class="gold">Liquidation proche du stop</strong>':'')
+ const why=r>m*.02?'Budget supérieur à 2 %':gain/loss<1.499999?'Ratio net insuffisant':nom<10?'Taille trop faible':min>40?'Taille excessive':danger(min)?'Liquidation trop proche':'';
+ const cards=metric('Entrée simulée',usd(p))+metric('Stop loss',usd(s.stop),'down',why?'':'−'+num(loss*q,2)+' USDC')+s.levels.map((v,i)=>metric('TP'+(i+1)+' · '+num(net(v)/loss,1)+' R',usd(v),'up',why?'':'+'+num(q*net(v),2)+' USDC')).join('');
+ return '<div class="metrics">'+cards+'</div>'+(why?'<b class="gold">À l’écart · '+why+'</b>':'<div class="metrics">'+metric('Levier minimal','×'+min,'blue','Marge isolée')+metric('Quantité',num(q,5)+' BTC')+metric('Marge utilisée',num(nom/min,2)+' USDC')+metric('Liquidation ≈',usd(liq(min)))+'</div>')+
+ '<small>Comparaison pleine marge ×'+l+' · exposition '+usd(m*l)+' · perte au SL ≈ '+num(m*l*loss/entry,2)+' USDC · liquidation ≈ '+usd(liq(l))+'</small>'+
+ (sign*(s.stop-liq(l))<=0?'<p class="down">Liquidation possible avant le stop à ce levier.</p>':danger(l)?'<p class="gold">Liquidation proche du stop.</p>':'')
+}
+function metric(label,v,c='',sub=''){return '<div class="box"><small>'+label+'</small><b class="'+c+'">'+v+'</b><small>'+sub+'</small></div>'}
+let filter='all';
+function newsList(){
+ const feeds=snap.news?.feeds||{},items=[],seen=new Set();
+ for(const [name,v] of Object.entries(feeds))for(const [ts,title,url] of v||[]){
+ if(seen.has(title)||Date.now()/1000-ts>72*3600)continue;
+ seen.add(title);
+ const central=['Fed','BCE'].includes(name);
+ const impact=/FOMC|rate (cut|hike|decision)|monetary policy decision|consumer price index|inflation data|nonfarm|CPI\b|interest rates?|payrolls|hack(ed)?\b|exploit\b|ETF (approval|rejection)/i.test(title);
+ const eco=central||/inflation|Fed\b|payrolls|CPI\b|interest rates?|FOMC|treasury/i.test(title);
+ const label=/hack|exploit/i.test(title)?'Sécurité':/ETF/i.test(title)?'Fonds ETF':/payrolls/i.test(title)?'Emploi américain':/inflation|CPI\b/i.test(title)?'Inflation':eco?'Politique économique':/bitcoin|btc/i.test(title)?'Bitcoin':'Marché crypto';
+ items.push({name,ts,title,url,label,group:eco?'eco':'btc',flag:impact&&Date.now()/1000-ts<21600})
+ }
+ return items.sort((a,b)=>Number(b.flag)-Number(a.flag)||b.ts-a.ts)
 }
 function plans(){
- const d=snap,b=d.desk.band,range=a=>a.map(usd).join(' – ');
- el('bands').innerHTML=[['Support',d.support],['Résistance',d.resistance]].map(([n,p])=>'<div class="box"><small>'+n+' 6 h · ± 0,15 ATR simple</small><br><b>'+range([p-b,p+b])+'</b></div>').join('');
- el('ideas').innerHTML=d.sides.map((s,i)=>{
- const z=d.desk.plans[i],labels=['Rejet + rupture ou cassure + retest 15 min',s.confirm||'Confirmation directionnelle 1 h','Cours dans la zone','Clôture 5 min du bon côté','Validation finale V4 · stop et cible inclus'];
- return '<div class="box"><div class="row"><strong class="'+s.side+'">'+s.side+'</strong><small>'+(s.active?'DÉTECTION V4':'EN ATTENTE')+'</small></div><p>'+(s.active?'Zone d’entrée V4':s.reason?'Entrée à confirmer':'Zone de cassure indicative')+'<br><b>'+range(z.zone)+'</b></p>'+labels.map((v,j)=>'<div class="check '+(z.checks[j]?'up':'hint')+'">'+(z.checks[j]?'✓ ':'○ ')+v+'</div>').join('')+'<div class="line">'+(s.active?sizePlan(s,+el('margin').value,+el('risk').value,+el('lev').value,d.stats['15m'].atr):s.note+' · Aucun levier proposé')+'</div></div>'
+ const d=snap,b=d.desk.band,range=a=>a.map(usd).join(' – '),pp=d.desk.plans;
+ const index=d.sides.findIndex(x=>x.active),active=index>=0,early=pp.find(x=>x.early),p=active?pp[index]:early;
+ const news=newsList(),flags=news.filter(x=>x.flag),feeds=Object.values(d.news?.feeds||{}),live=feeds.filter(Array.isArray).length;
+ const context=flags.length?'Vérifier '+flags.length+' actualité(s) récente(s) avant toute décision':!news.length?'Contexte macro non vérifié':live<4?'Couverture partielle · ouvrir les actualités':'Aucun titre sensible repéré sur 6 h · couverture partielle';
+ const h=active?(p.eligible?'Simulation '+p.side+' · 12 h max':'À l’écart · filtre non validé'):early?'Préalerte '+p.side+' · attendre':'Attendre une configuration';
+ const wait=early?early.label+' · pivot '+usd(early.trigger)+' · prochaine clôture '+clock(d.closes['15m']+900000)+' Paris':'Aucune entrée confirmée. Surveille la réaction du prix aux zones ci-dessous.';
+ el('lead').innerHTML='<div class="row"><span class="eyebrow blue">BTC perp · simulation uniquement</span><small>'+clock(d.checked*1000,true)+' Paris</small></div><h2>'+h+'</h2>'+
+ (active&&p.eligible?'<small>Plan expérimental déficitaire sur le test · cours et niveaux mobiles</small>'+sizePlan({...d.sides[index],levels:p.targets,stop:p.stop},+el('margin').value,+el('risk').value,+el('lev').value,d.stats['15m'].atr):
+ '<p>'+(active?'Signal V4 sans soutien suffisant du volume ou de la tendance 4 h.':wait)+'</p><div class="metrics">'+metric('Entrée','Attendre')+metric('Levier','Aucun')+metric('TP / SL','Non fixés')+'</div>')+
+ '<div class="row line"><span class="gold">'+context+'</span><button id="review">Voir les news ↗</button></div><small>Rejeu 12 h · 17 gains nets / 44 · −14,36 USDC · Probabilité de réussite inconnue</small>';
+ if(flags.length){
+ const summary=document.createElement('p');summary.textContent=flags[0].name+' · '+flags[0].title;summary.className='hint';el('lead').append(summary)
+ }
+ el('review').onclick=()=>el('tabs').querySelector('[data-tab="macro"]').click();
+ el('bands').innerHTML=[['Support',d.support],['Résistance',d.resistance]].map(([n,v])=>metric(n+' 6 h · ± 0,15 ATR',range([v-b,v+b]))).join('');
+ el('ideas').innerHTML=pp.map((z,i)=>{
+ const labels=['Cassure ou rejet en 15 min','Volume ×'+num(d.stats['15m'].rvol,2)+' · seuil ×1,2','Clôture 4 h du bon côté de l’EMA 20',d.sides[i].confirm||'Prix ou MACD 1 h à confirmer','Retest ou rupture du pivot confirmé','Validation V4 · prix, 5 min, stop et cible','Stoch RSI 15 min favorable · indicatif'];
+ const score=z.checks.filter(Boolean).length;
+ return '<div class="box"><div class="row"><strong class="'+z.side+'">'+z.side+'</strong><span class="score">'+score+' / 7</span></div><progress max="7" value="'+score+'"></progress><p>'+z.label+'<br><small>Zone indicative après confirmation</small><br><b>'+range(z.zone)+'</b></p>'+labels.map((v,j)=>'<div class="check '+(z.checks[j]?'up':'hint')+'"><span>'+(z.checks[j]?'✓':'○')+'</span>'+v+'</div>').join('')+'</div>'
  }).join('')
 }
 function headlines(){
- const n=snap.news||{},items=[];
- el('when').textContent=n.at?'Vérifié le '+clock(n.at*1000,true)+' · Paris':'Flux en cours de chargement';
- el('sources').textContent=Object.entries(n.feeds||{}).map(([name,v])=>{
- if(v)for(const [ts,title,url] of v)items.push({ts,title,url,name});
- return name+' '+(v?v.length:'indisponible')}).join('  ·  ');
+ const n=snap.news||{};
+ el('when').textContent=n.at?'Mis à jour le '+clock(n.at*1000,true)+' · Paris':'Flux en cours de chargement';
+ el('sources').textContent=Object.entries(n.feeds||{}).map(([name,v])=>name+' '+(v?v.length:'indisponible')).join('　•　');
  const box=el('stories');box.replaceChildren();
- if(!items.length)box.textContent='Aucun titre vérifiable affiché. Risque macro inconnu.';
- for(const i of items.sort((a,b)=>b.ts-a.ts)){
- const div=document.createElement('div'),desc=document.createElement('small'),link=document.createElement('a');
- div.className='line';desc.textContent=i.name+' · '+clock(i.ts*1000,true)+'　';link.textContent=i.title+' ↗';link.href=i.url;link.target='_blank';link.rel='noopener noreferrer';div.append(desc,link);box.append(div)
+ const items=newsList().filter(i=>filter==='all'||filter===i.group);
+ if(!items.length)box.textContent='Aucun titre vérifiable affiché pour ce filtre.';
+ for(const i of items){
+ const div=document.createElement('div'),desc=document.createElement('small'),link=document.createElement('a'),tag=document.createElement('span');
+ div.className='story';tag.className=i.flag?'gold':i.group==='eco'?'blue':'up';tag.textContent=(i.flag?'À vérifier · ':'')+i.label;
+ desc.textContent=i.name+'　·　'+clock(i.ts*1000,true)+' Paris';link.textContent=i.title+' ↗';link.href=i.url;link.target='_blank';link.rel='noopener noreferrer';div.append(tag,link,desc);box.append(div)
  }
 }
+el('filters').onclick=e=>{if(e.target.dataset.filter){filter=e.target.dataset.filter;choose('filters','filter',filter);headlines()}};
 function paint(){
  if(!snap||!snap.desk)return;
  if(tab==='plan')plans();else if(tab==='osc')graph();else headlines()
@@ -205,18 +248,23 @@ function paint(){
 function showDesk(d){
  snap=d;el('extras').hidden=!d.desk;if(!d.desk)return;
  paint();
- const s=d.sides.find(x=>x.active);
- el('flash').textContent=s?'Simulation · '+s.side+' détecté · Consulte le plan avant toute décision.':'';
- if(s&&alerts&&Notification.permission==='granted'){
- const key='btc-desk-'+s.side,id=String(d.closes['15m']);
- try{if(localStorage.getItem(key)!==id){
- new Notification('Simulation BTC · '+s.side,{tag:key+id,body:s.note+' · '+usd(s.price)+' · Voir le plan et ses risques.'});
- localStorage.setItem(key,id)}}catch{el('notify').textContent='Notifications indisponibles'}
+ const s=d.sides.find(x=>x.active),preview=d.desk.plans.find(x=>x.early),x=s||preview;
+ const label=s?'Détection V4':'Préalerte · attendre';
+ el('flash').textContent=x&&tab!=='plan'?'Simulation · '+label+' '+x.side+' · Consulte le plan.':'';
+ if(x&&alerts&&Notification.permission==='granted'){
+ const key=s?'btc42-signal':'btc42-preview',id=d.closes['15m'],now=Date.now();
+ try{
+ const last=Number(localStorage.getItem(key)||0),day=t=>new Date(t).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris'});
+ if(id-last>=(s?3600000:28800000)&&(s||(day(last)!==day(id)&&now-id<300000))){
+ const note=new Notification('Simulation BTC · '+label+' '+x.side,{tag:key,body:(s?s.note:preview.label)+' · Voir le plan et ses risques.'});
+ note.onclick=()=>{window.focus();el('tabs').querySelector('[data-tab="plan"]').click()};
+ localStorage.setItem(key,String(id))}}catch{el('notify').textContent='Notifications indisponibles'}
  }
 }
-el('tabs').onclick=e=>{const t=e.target.dataset.tab;if(!tabNames.includes(t))return;tab=t;choose('tabs','tab',t);for(const x of tabNames)el(x).hidden=x!==t;paint()};
+el('tabs').onclick=e=>{const t=e.target.dataset.tab;if(!tabNames.includes(t))return;tab=t;window.history.replaceState(null,'','#'+t);el('flash').textContent='';choose('tabs','tab',t);for(const x of tabNames)el(x).hidden=x!==t;paint()};
 el('frames').onclick=e=>{if(e.target.dataset.tf){tf=e.target.dataset.tf;choose('frames','tf',tf);graph()}};
 el('plan').oninput=plans;
+window.addEventListener('hashchange',()=>{if(location.hash==='#plan')el('tabs').querySelector('[data-tab="plan"]').click()});
 el('notify').onclick=async()=>{
  try{alerts=!alerts&&await Notification.requestPermission()==='granted';el('notify').textContent=alerts?'Désactiver les alertes navigateur':'Alertes navigateur désactivées';if(alerts&&snap&&Date.now()/1000-snap.checked<60)showDesk(snap)}
  catch{el('notify').textContent='Notifications indisponibles'}

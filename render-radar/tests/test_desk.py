@@ -37,4 +37,35 @@ class DeskChecks(unittest.TestCase):
     for other in (ts-1,ts+73*3600):self.assertFalse(desk.parse(doc,'coindesk.com',other))
     self.assertFalse(desk.parse(doc,'fake.com',ts))
     with self.assertRaises(ValueError):desk.parse(b'<!DOCTYPE test>'+doc,'coindesk.com',ts)
+
+class WatchlistChecks(unittest.IsolatedAsyncioTestCase):
+    async def test_quota_and_stale(self):
+        import time,sqlite3,focus
+        from radar_store import Journal
+        db=sqlite3.connect(':memory:')
+        j=Journal(db)
+        self.assertTrue(await focus.reserve(j,'2026-12-19',100000))
+        self.assertFalse(await focus.reserve(j,'2026-12-19',140000))
+        self.assertFalse(await focus.reserve(j,'2026-12-20',100001))
+        self.assertTrue(await focus.reserve(j,'2026-12-20',140000))
+        db.close()
+
+    async def test_preview_and_targets(self):
+        import focus
+        bars={'15m':[dict(c=100,h=101,l=99,v=1)]*25+[dict(c=102,h=103,l=99,v=2)]}
+        stats={'15m':dict(rvol=1.3,k=90,d=80),'1h':dict(atr=3),'4h':dict(close=102,ema20=100)}
+        s=dict(active=False,confirm='ok',side='LONG')
+        self.assertTrue(focus.profile(bars,stats,s,102)['early'])
+        self.assertFalse(focus.profile(bars,stats,dict(s,confirm=None),102)['early'])
+        self.assertFalse(focus.profile(bars,stats,s,107)['early'])
+        for sign in (-1,1):
+            p=focus.profile(bars,stats,dict(s,side='LONG' if sign==1 else 'SHORT',active=True,stop=102-2*sign,reason='test',note='test'),102)
+            self.assertFalse(p['early'])
+            self.assertEqual(p['stop'],102-3*sign)
+            def value(t):
+                x=t*(1-sign*.0002)
+                e=102*(1+sign*.0002)
+                return sign*(x-e)-.00045*(x+e)
+            for x,r in zip(p['targets'],[1.5,2.5]):
+                self.assertAlmostEqual(value(x),-r*value(p['stop']))
 if __name__=='__main__':unittest.main()
