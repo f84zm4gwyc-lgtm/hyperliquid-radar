@@ -1,6 +1,7 @@
 """BTC monitoring only. No account or order endpoints."""
 import asyncio
 import desk
+import focus
 import logging
 import json
 from radar_store import Journal
@@ -152,7 +153,7 @@ def message(data, s):
             f"Short potentiel · {s['reason']} à {s['level']:.0f} $ (15 min), {s['confirm']}.\n"
             f"Invalidation {s['stop']:.0f} $ · supports {levels} $ · "
             f"perte théorique {abs(s['net_stop']):.2f} USDC sur 500 ×20, net au premier pivot {s['net_target']:+.2f} USDC (0,045 % frais + 0,02 % glissement par côté, hors financement). "
-            f"Liquidation isolée estimée {px*1.05/1.0125:.0f} $. Aucun ordre.")
+            f"Liquidation isolée estimée {px*1.05/1.0125:.0f} $. Aucun ordre. <{focus.URL}|Plan de trade>.")
 
 
 def verified_bid(engine, now):
@@ -267,6 +268,12 @@ async def watch(app):
                     data["desk"]=desk.panel(bars,stats,sides,price,ask,charts,indicators)
                 except Exception:
                     LOG.exception("Optional analysis unavailable")
+            if data.get("desk"):
+                try:
+                    await asyncio.wait_for(focus.notify(data,journal,session,hook),6)
+                except Exception as exc:
+                    LOG.warning("Preview not confirmed %s",type(exc).__name__)
+                    data["preview_error"]=True
             app["short_state"].clear()
             app["short_state"].update(data)
             await asyncio.sleep(max(1,30-(time.monotonic()-start)))
@@ -292,14 +299,14 @@ svg{width:100%;height:100px;display:block}.tag{color:var(--muted);border:1px sol
 article.active{border-color:currentColor}article.active .tag{background:currentColor;border:0}article.active .tag b{color:#0a141b}article p{color:#eff6fa;margin:10px 0 4px}article strong{letter-spacing:1px;font-size:18px}.scroll{overflow-x:auto}table{width:100%;text-align:right;border-collapse:collapse;white-space:nowrap}th,td{padding:10px 9px;border-bottom:1px solid var(--line)}th{font-size:12px;color:var(--muted);font-weight:550}td:first-child,th:first-child{text-align:left;padding-left:0}tr:last-child td{border:0}.past{display:flex;flex-wrap:wrap;gap:14px;border-top:1px solid var(--line);padding:10px 0}footer{padding-bottom:20px}details{margin-top:12px;color:var(--muted);font-size:13px}summary{cursor:pointer}#warn{padding:20px;border:1px solid #b68b49;color:#f0c788;border-radius:12px}#state{font-size:13px}#stamp{color:var(--muted)}
 @media(max-width:740px){main,header,footer{padding-inline:12px}.hero,.sides{grid-template-columns:1fr;gap:0}.hero{gap:15px}section,article{padding:14px}td,th{padding:8px 6px}svg{height:80px}}
 </style>
-<header><b><span class="up">◉</span> RADAR BTC · V4  <small> / Hyperliquid</small></b><span id="state"></span></header>
+<header><b><span class="up">◉</span> RADAR BTC · V4.2  <small> / Hyperliquid</small></b><span id="state"></span></header>
 <main><div id="warn">Synchronisation des bougies…</div><div id="body" hidden>
 <section style="border-color:#8e6636;padding:12px 18px"><b style="color:#ffcb83">Simulation uniquement · Résultats historiques négatifs</b>
 <details><summary>Test du 22 octobre au 19 décembre 2026 · Voir les hypothèses</summary>
 Premier short quotidien admissible, 6 gains nets sur 28 et −526,75 USDC cumulés. Longs et shorts sans chevauchement, 14 gains nets sur 60 et −930,51 USDC. Simulations distinctes. Sur 28 shorts, 13 ont atteint le premier pivot sans couvrir les coûts estimés. Aucune des cinq variantes testées n’a dégagé de bénéfice sur les deux périodes (octobre–novembre et décembre). Exposition fixe de 10 000 USDC renouvelée, sans limite de capital. Entrée à l’ouverture suivante, premier pivot, invalidation prioritaire, sortie après 4 h maximum. Frais 0,045 % et glissement 0,02 % par côté. Hors financement et liquidations. Clôture 5 min représentée par la clôture 15 min à la même échéance. Carnet historique non disponible.</details></section>
 <section class="hero"><div><small>BTC / USDC · PERPÉTUEL</small><h1 id="price"></h1><div id="quote" class="hint"></div></div>
 <div><div class="row"><small>Clôtures 15 min · 24 h</small><b id="delta"></b></div><svg id="chart" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Évolution des 97 dernières clôtures"></svg><div class="row hint" id="levels"></div></div></section>
-"""+desk.HTML+r"""<div class="sides" id="cards"></div>
+"""+desk.HTML+r"""<details id="rawV4"><summary>Détections V4 · objectifs courts de référence</summary><div class="sides" id="cards"></div></details>
 <section><div class="row"><h2>Indicateurs</h2><small>Bougies clôturées · heure de Paris</small></div>
 <div class="scroll"><table><thead><tr><th>Unité</th><th>Tendance</th><th>EMA 20</th><th>EMA 50</th><th>RSI 14</th><th>Vol. relatif</th><th>ATR 14</th><th>MACD hist.</th><th>Stoch K / D</th></tr></thead><tbody id="matrix"></tbody></table></div>
 <details><summary>Comment lire le radar ?</summary>La tendance compare la clôture aux EMA 20 et 50. Le volume est comparé aux 20 bougies précédentes. L’ATR de Wilder mesure la volatilité en dollars. Le MACD utilise 12/26/9 et le Stoch RSI 14/14/3/3. Les extrêmes de RSI ne déclenchent aucune alerte à eux seuls. Une confirmation demande un rejet suivi d’une rupture ou une cassure suivie d’un retour sur le niveau, puis un contexte 1 h favorable et un contrôle 5 min. Les pivots indiqués sont des zones à surveiller. Le filtre de distance utilise la moyenne simple des 14 dernières amplitudes vraies. Les scénarios trop éloignés pour une marge isolée ×20 sont écartés.</details></section>
@@ -329,7 +336,7 @@ el('matrix').innerHTML=Object.entries(d.stats).map(([tf,x])=>{
 const t=x.close>x.ema20&&x.ema20>x.ema50?1:x.close<x.ema20&&x.ema20<x.ema50?-1:0;
 return '<tr><td><b>'+tf+'</b> <small>'+clock(d.closes[tf])+'</small></td><td class="'+(t>0?'up':t<0?'down':'hint')+'">'+(t>0?'Hausse':t<0?'Baisse':'Mixte')+'</td><td>'+num(x.ema20)+'</td><td>'+num(x.ema50)+'</td><td>'+num(x.rsi,1)+'</td><td>'+num(x.rvol,2)+' ×</td><td>'+usd(x.atr)+'</td><td class="'+(x.hist>0?'up':'down')+'">'+num(x.hist,2)+'</td><td>'+num(x.k,1)+' / '+num(x.d,1)+'</td></tr>'}).join('');
 el('history').innerHTML=saved(d.history).map(x=>'<div class="past"><span>'+clock(x.at*1000,true)+'</span><b class="'+x.side+'">'+x.side+'</b><span>Détecté à '+usd(x.price)+'</span><span>Invalidation initiale '+usd(x.stop)+'</span></div>').join('')||'Aucune détection enregistrée.';
-el('state').textContent='● Suivi actif · '+clock(d.checked*1000,true)+' Paris';el('stamp').textContent='Stockage '+d.storage+' · Slack shorts · '+(d.failure|| (d.error?'erreur de transmission':d.storage==='indisponible'?'suspendu':d.slack?'configuré':'non configuré'));
+el('state').textContent='● Suivi actif · '+clock(d.checked*1000,true)+' Paris';el('stamp').textContent='Stockage '+d.storage+' · Slack · préalertes & shorts · '+(d.failure|| (d.preview_error?'préalerte non confirmée':d.error?'erreur de transmission':d.storage==='indisponible'?'suspendu':d.slack?'configuré':'non configuré'));
 el('stamp').style.color=d.failure||d.error||d.storage==='indisponible'?'#ff8997':'';
 el('body').hidden=false;el('warn').hidden=true
 }
