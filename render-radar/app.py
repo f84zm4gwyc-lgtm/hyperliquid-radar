@@ -326,9 +326,14 @@ async def start_app(app):
     app['history_task']=asyncio.create_task(history_loop(engine))
     app['ws_task']=asyncio.create_task(consume_ws(engine))
     app['paper48_task']=asyncio.create_task(paper48.run())
+    import lab_live
+    app['lab_task']=asyncio.create_task(lab_live.run(engine))
 
 
 async def stop_app(app):
+    if app.get("lab_task"):
+        app['lab_task'].cancel()
+        await asyncio.gather(app['lab_task'],return_exceptions=True)
     if app.get("paper48_task"):
         app["paper48_task"].cancel()
         await asyncio.gather(app["paper48_task"],return_exceptions=True)

@@ -284,7 +284,8 @@ async def status(request):
     if time.time()-data.get("checked",0)>60:
         data = {"ok":False}
     elif data.get("ok"):
-        data=dict(data,news=desk.news())
+        import lab_live
+        data=dict(data,news=desk.news(),market=lab_live.PUBLIC)
     return web.json_response(data,headers={"Cache-Control":"no-store"})
 
 async def live(request):
