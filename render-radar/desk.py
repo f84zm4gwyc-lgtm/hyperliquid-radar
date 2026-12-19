@@ -112,7 +112,7 @@ HTML=r"""
 #rawV4{padding:10px 0;color:#a6bbc5}
 @media(max-width:540px){#extras .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#extras .box{padding:10px}#extras #lead{padding:14px}}
 </style>
-<nav id="tabs"><button data-tab="plan" aria-pressed="true">Plan de trade</button><button data-tab="osc">Stoch RSI</button><button data-tab="macro">BTC &amp; macro</button><button id="notify">Activer les alertes navigateur</button></nav>
+<nav id="tabs"><button data-tab="plan" aria-pressed="true">Plan de trade</button><button data-tab="osc">Stoch RSI</button><button data-tab="macro">BTC &amp; macro</button><button data-tab="flow" aria-pressed="false">Liquidité</button><button id="notify">Activer les alertes navigateur</button></nav>
 <div id="flash" role="status" class="gold"></div>
 <section id="osc" hidden>
 <div class="row"><h2>Stoch RSI <small>14 · 14 · 3 · 3</small></h2><div id="frames">
@@ -136,7 +136,8 @@ HTML=r"""
 <p>Du 22 octobre au 19 décembre 2026, 17 gains nets sur 44 simulations au TP1 ou à la sortie après 12 h maximum, soit −14,36 USDC cumulés pour 5 USDC de risque visé à chaque fois. Rejeu aux clôtures 15 min, sans carnet historique, financement, liquidation ni filtre d’actualités. Résultat exploratoire négatif. Aucune probabilité individuelle validée.</p>
 <p>Levier entier minimal pour la taille arrondie au cent-millième de BTC inférieur et 95 % de marge utilisable. Aucune proposition si le budget dépasse 2 % de la marge ou si la liquidation est trop proche. Frais 0,045 % et glissement 0,02 % par côté. Maintenance indicative 1,25 %. La perte réelle peut dépasser le budget. Le comparateur utilise la totalité de la marge.</p></details>
 </section>
-<section id="macro" hidden><div class="row"><h2>Le fil BTC &amp; macro</h2><small id="when"></small></div>
+<section id="flow" hidden></section>
+<section id="macro" hidden><div id="agenda"></div><div class="row"><h2>Le fil BTC &amp; macro</h2><small id="when"></small></div>
 <div id="sources"></div>
 <nav id="filters"><button data-filter="all" aria-pressed="true">Tout</button><button data-filter="btc">Bitcoin &amp; crypto</button><button data-filter="eco">Économie</button></nav>
 <div class="stories" id="stories"></div>
@@ -146,7 +147,7 @@ HTML=r"""
 """
 JS=r"""
 let snap,tf='15m',tab='plan',alerts=false;
-const deskEl=id=>el(id), tabNames=['osc','plan','macro'];
+const deskEl=id=>el(id), tabNames=['osc','plan','macro','flow'];
 function choose(id,key,val){
  for(const b of el(id).querySelectorAll('button[data-'+key+']'))b.setAttribute('aria-pressed',String(b.dataset[key]===val))
 }
@@ -241,9 +242,38 @@ function headlines(){
  }
 }
 el('filters').onclick=e=>{if(e.target.dataset.filter){filter=e.target.dataset.filter;choose('filters','filter',filter);headlines()}};
+function agendaView(){
+ const m=snap.market||{}, e=m.events||[];
+ el('agenda').innerHTML='<div class="row"><h2>Prochains rendez-vous US</h2><small>Heure de Paris · '+(m.bls?'BLS synchronisé':'calendrier partiel · vérifier les sources')+'</small></div>';
+ for(const [date,name] of e.filter(a=>Date.parse(a[0])>Date.now()-1800000).slice(0,4)){
+  const line=document.createElement('div');line.className='line row';
+  const near=Math.abs(Date.parse(date)-Date.now())<=3600000;
+  line.textContent=(near?'Vigilance · ':'')+name+'  ·  '+new Date(date).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
+  if(near)line.classList.add('gold');
+  el('agenda').appendChild(line)
+ }
+}
+function liquid(){
+ const f=snap.market?.flow, target=el('flow');
+ if(!f||Date.now()-f.asof>1050000||f.asof>Date.now()){
+  target.textContent='En attente d’une clôture 15 min vérifiée.';return
+ }
+ const pct=(v,n=1)=>Number.isFinite(v)?num(v*100,n)+' %':'—';
+ const up=f.delta>0&&f.hourly<0&&f.buy>.52&&snap.price>=f.high*.998;
+ const down=f.delta>0&&f.hourly>0&&f.buy<.48&&snap.price<=f.low*1.002;
+ const bias=up?'Risque de rachat forcé des shorts':down?'Risque de liquidation des longs':!Number.isFinite(f.buy)||!Number.isFinite(f.delta)||!Number.isFinite(f.hourly)?'Données partielles · risque non évalué':'Pas de convergence des critères de squeeze';
+ target.innerHTML='<div class="row"><h2>Pression sur le BTC</h2><small>Hyperliquid · '+clock(f.asof,true)+' Paris</small></div>'+
+ '<div class="metrics">'+metric('Achats agressifs',pct(f.buy),'up','15 min')+metric('Ventes agressives',pct(1-f.buy),'down','15 min')+
+ metric('Open interest',num(f.oi,1),'blue','BTC · 1 h '+pct(f.delta,2))+metric('Funding horaire',pct(f.hourly,5),'gold','À la clôture')+'</div>'+
+ '<p class="gold">'+bias+'</p><small>OI en hausse, financement opposé au flux dominant (> 52 %) et prix proche d’un extrême des 6 h précédentes. Indication expérimentale.</small>'+
+ '<div class="metrics">'+metric('Haut 6 h',usd(f.high),'blue',f.sweep_high?'Balayé puis rejeté':'')+metric('Bas 6 h',usd(f.low),'blue',f.sweep_low?'Balayé puis repris':'')+'</div>'+
+ '<h2>Liquidations théoriques</h2><p>Entrée fictive à '+usd(f.anchor)+' (prix moyen pondéré approximatif sur 6 h).</p>'+
+ [20,40].map(l=>'<div class="row line"><b>×'+l+'</b><span class="up">Long · '+usd(f.anchor*(1-1/l)/.9875)+'</span><span class="down">Short · '+usd(f.anchor*(1+1/l)/1.0125)+'</span></div>').join('')+
+ '<small>Simulation en marge isolée, maintenance supposée de 1,25 %, hors frais et funding. Seuils au prix de marque. Répartition réelle des positions inconnue. Un tiret indique une donnée indisponible.</small>'
+}
 function paint(){
  if(!snap||!snap.desk)return;
- if(tab==='plan')plans();else if(tab==='osc')graph();else headlines()
+ if(tab==='plan')plans();else if(tab==='osc')graph();else if(tab==='flow')liquid();else {agendaView();headlines()}
 }
 function showDesk(d){
  snap=d;el('extras').hidden=!d.desk;if(!d.desk)return;
