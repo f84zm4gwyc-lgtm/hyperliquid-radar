@@ -1,5 +1,6 @@
 """BTC monitoring only. No account or order endpoints."""
 import asyncio
+import desk
 import logging
 import json
 from radar_store import Journal
@@ -175,6 +176,7 @@ async def watch(app):
     db = engine.conn
     db.execute("CREATE TABLE IF NOT EXISTS short_sent(day TEXT PRIMARY KEY)")
     db.commit()
+    charts = {}
     blocked = {}
     journal = Journal(db)
     app["journal"] = journal
@@ -260,6 +262,11 @@ async def watch(app):
                 if data["ok"]:
                     data["delivery_failed"] = True
                 LOG.warning("BTC short check failed: %s",data["error"])
+            if data.get("ok"):
+                try:
+                    data["desk"]=desk.panel(bars,stats,sides,price,ask,charts,indicators)
+                except Exception:
+                    LOG.exception("Optional analysis unavailable")
             app["short_state"].clear()
             app["short_state"].update(data)
             await asyncio.sleep(max(1,30-(time.monotonic()-start)))
@@ -269,6 +276,8 @@ async def status(request):
     data = request.app["short_state"]
     if time.time()-data.get("checked",0)>60:
         data = {"ok":False}
+    elif data.get("ok"):
+        data=dict(data,news=desk.news())
     return web.json_response(data,headers={"Cache-Control":"no-store"})
 
 async def live(request):
@@ -290,7 +299,7 @@ article.active{border-color:currentColor}article.active .tag{background:currentC
 Premier short quotidien admissible, 6 gains nets sur 28 et −526,75 USDC cumulés. Longs et shorts sans chevauchement, 14 gains nets sur 60 et −930,51 USDC. Simulations distinctes. Sur 28 shorts, 13 ont atteint le premier pivot sans couvrir les coûts estimés. Aucune des cinq variantes testées n’a dégagé de bénéfice sur les deux périodes (octobre–novembre et décembre). Exposition fixe de 10 000 USDC renouvelée, sans limite de capital. Entrée à l’ouverture suivante, premier pivot, invalidation prioritaire, sortie après 4 h maximum. Frais 0,045 % et glissement 0,02 % par côté. Hors financement et liquidations. Clôture 5 min représentée par la clôture 15 min à la même échéance. Carnet historique non disponible.</details></section>
 <section class="hero"><div><small>BTC / USDC · PERPÉTUEL</small><h1 id="price"></h1><div id="quote" class="hint"></div></div>
 <div><div class="row"><small>Clôtures 15 min · 24 h</small><b id="delta"></b></div><svg id="chart" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Évolution des 97 dernières clôtures"></svg><div class="row hint" id="levels"></div></div></section>
-<div class="sides" id="cards"></div>
+"""+desk.HTML+r"""<div class="sides" id="cards"></div>
 <section><div class="row"><h2>Indicateurs</h2><small>Bougies clôturées · heure de Paris</small></div>
 <div class="scroll"><table><thead><tr><th>Unité</th><th>Tendance</th><th>EMA 20</th><th>EMA 50</th><th>RSI 14</th><th>Vol. relatif</th><th>ATR 14</th><th>MACD hist.</th><th>Stoch K / D</th></tr></thead><tbody id="matrix"></tbody></table></div>
 <details><summary>Comment lire le radar ?</summary>La tendance compare la clôture aux EMA 20 et 50. Le volume est comparé aux 20 bougies précédentes. L’ATR de Wilder mesure la volatilité en dollars. Le MACD utilise 12/26/9 et le Stoch RSI 14/14/3/3. Les extrêmes de RSI ne déclenchent aucune alerte à eux seuls. Une confirmation demande un rejet suivi d’une rupture ou une cassure suivie d’un retour sur le niveau, puis un contexte 1 h favorable et un contrôle 5 min. Les pivots indiqués sont des zones à surveiller. Le filtre de distance utilise la moyenne simple des 14 dernières amplitudes vraies. Les scénarios trop éloignés pour une marge isolée ×20 sont écartés.</details></section>
@@ -324,11 +333,12 @@ el('state').textContent='● Suivi actif · '+clock(d.checked*1000,true)+' Paris
 el('stamp').style.color=d.failure||d.error||d.storage==='indisponible'?'#ff8997':'';
 el('body').hidden=false;el('warn').hidden=true
 }
+"""+desk.JS+r"""
 let checked=0,busy=false;
 function offline(){document.title='Hors ligne | Radar BTC';el('body').hidden=true;el('warn').hidden=false;el('warn').textContent='Données indisponibles ou périmées. Signaux masqués jusqu’au prochain contrôle.';el('state').textContent='Suivi interrompu';el('stamp').textContent=''}
 async function refresh(){
 if(busy)return;busy=true;
-try{const r=await fetch('/btc-short.json',{cache:'no-store',signal:AbortSignal.timeout(14000)}),d=await r.json();if(!r.ok||!d.ok||!Number.isFinite(d.checked)||Math.abs(Date.now()/1000-d.checked)>65)throw Error();checked=d.checked;draw(d)}
+try{const r=await fetch('/btc-short.json',{cache:'no-store',signal:AbortSignal.timeout(14000)}),d=await r.json();if(!r.ok||!d.ok||!Number.isFinite(d.checked)||Math.abs(Date.now()/1000-d.checked)>65)throw Error();checked=d.checked;draw(d);try{showDesk(d)}catch{el("extras").hidden=true}}
 catch{offline()}finally{busy=false}}
 function check(){if(checked&&Math.abs(Date.now()/1000-checked)>65)offline()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){check();refresh()}});setInterval(check,3000);refresh();setInterval(refresh,30000)
