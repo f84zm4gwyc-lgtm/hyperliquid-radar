@@ -20,6 +20,7 @@ from urllib.error import HTTPError
 from time import sleep
 
 from aiohttp import web
+import short_watch
 from websockets.asyncio.client import connect
 
 from engine import PAIRS, TF_MS, check_bar, candidate, aligned_bars
@@ -316,11 +317,15 @@ async def history_loop(engine):
 
 async def start_app(app):
     engine=MarketEngine();engine.open_db();app['engine']=engine
+    app['short_state']={}
+    app['short_task']=asyncio.create_task(short_watch.watch(app))
     app['history_task']=asyncio.create_task(history_loop(engine))
     app['ws_task']=asyncio.create_task(consume_ws(engine))
 
 
 async def stop_app(app):
+    app['short_task'].cancel()
+    await asyncio.gather(app['short_task'],return_exceptions=True)
     for name in ('ws_task','history_task'):app[name].cancel()
     await asyncio.gather(app['ws_task'],app['history_task'],return_exceptions=True)
     app['engine'].conn.close()
@@ -349,8 +354,11 @@ async def watch_only_events(request):
 def main():
     logging.basicConfig(level=os.getenv('LOG_LEVEL','INFO'),format='%(asctime)s %(levelname)s %(message)s')
     app=web.Application();app.router.add_get('/healthz',healthz);app.router.add_get('/status',status);app.router.add_get('/watch-only',watch_only_events)
+    app.router.add_get('/btc-short.json',short_watch.status)
+    app.router.add_get('/btc-short',short_watch.live)
     app.on_startup.append(start_app);app.on_cleanup.append(stop_app)
     web.run_app(app,host='0.0.0.0',port=PORT)
 
 
 if __name__=='__main__':main()
+
