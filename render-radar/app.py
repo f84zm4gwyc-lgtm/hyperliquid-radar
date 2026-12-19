@@ -21,6 +21,7 @@ from time import sleep
 
 from aiohttp import web
 import short_watch
+import paper48
 from websockets.asyncio.client import connect
 
 from engine import PAIRS, TF_MS, check_bar, candidate, aligned_bars
@@ -324,9 +325,13 @@ async def start_app(app):
     app['short_task']=asyncio.create_task(short_watch.watch(app))
     app['history_task']=asyncio.create_task(history_loop(engine))
     app['ws_task']=asyncio.create_task(consume_ws(engine))
+    app['paper48_task']=asyncio.create_task(paper48.run())
 
 
 async def stop_app(app):
+    if app.get("paper48_task"):
+        app["paper48_task"].cancel()
+        await asyncio.gather(app["paper48_task"],return_exceptions=True)
     app['short_task'].cancel()
     await asyncio.gather(app['short_task'],return_exceptions=True)
     for name in ('ws_task','history_task'):app[name].cancel()
