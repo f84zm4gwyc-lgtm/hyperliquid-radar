@@ -1,6 +1,8 @@
 """BTC monitoring only. No account or order endpoints."""
 import asyncio
 import logging
+import json
+from radar_store import Journal
 import math
 import os
 import time
@@ -109,7 +111,11 @@ def assess(bars, px, stats, long=False):
     if not targets:
         return wait("Aucun pivot suivant identifiable")
     levels = [sign*targets[0]] + [sign*x for x in targets if x>targets[0]+0.5*a][:1]
-    state.update(active=True,note=reason,stop=sign*stop,levels=levels,price=px)
+    def net(out):
+        ratio=out*(1+sign*0.0002)/(px*(1-sign*0.0002))
+        return round(10000*(-sign*(ratio-1)-0.00045*(1+ratio)),2)
+    state.update(active=True,note=reason,stop=sign*stop,levels=levels,price=px,
+                 net_target=net(levels[0]),net_stop=net(sign*stop))
     state["resistances" if long else "supports"] = levels
     return state
 
@@ -139,11 +145,12 @@ async def closed(session, tf, now, cache):
 def message(data, s):
     px = data["price"]
     levels = " / ".join(f"{x:.0f}" for x in s["supports"])
-    return (f"BTC perp · Hyperliquid · Bid · {data['time']} Paris · {px:.0f} $\n"
+    warning="Objectif sous les frais estimés. " if s["net_target"]<=0 else ""
+    return (f"SIMULATION · {warning}BTC perp · Hyperliquid · Bid · {data['time']} Paris · {px:.0f} $\n"
             f"MACD 4 h (hist.) {data['stats']['4h']['hist']:+.1f} · "
             f"Short potentiel · {s['reason']} à {s['level']:.0f} $ (15 min), {s['confirm']}.\n"
             f"Invalidation {s['stop']:.0f} $ · supports {levels} $ · "
-            f"perte théorique {10000*(s['stop']/px-1):.0f} USDC sur 500 ×20 hors frais. "
+            f"perte théorique {abs(s['net_stop']):.2f} USDC sur 500 ×20, net au premier pivot {s['net_target']:+.2f} USDC (0,045 % frais + 0,02 % glissement par côté, hors financement). "
             f"Liquidation isolée estimée {px*1.05/1.0125:.0f} $. Aucun ordre.")
 
 
@@ -169,9 +176,11 @@ async def watch(app):
     db.execute("CREATE TABLE IF NOT EXISTS short_sent(day TEXT PRIMARY KEY)")
     db.commit()
     blocked = {}
-    history = []
-    tested = False
-    retry_after = 0
+    journal = Journal(db)
+    app["journal"] = journal
+    history = json.loads(journal.get("history") or "[]")
+
+
     async with ClientSession(timeout=ClientTimeout(total=5)) as session:
         while True:
             start = time.monotonic()
@@ -209,35 +218,45 @@ async def watch(app):
                                               stop=item["stop"],at=time.time()))
                         del history[12:]
                 s = sides[1] if sides[1]["active"] else None
+                try:
+                    history = await asyncio.wait_for(journal.sync(history),3)
+                    data["storage"] = "partagé" if journal.remote else "local"
+                except Exception as exc:
+                    data["storage"]="indisponible"
+                    LOG.warning("Storage unavailable %s",type(exc).__name__)
+                data["failure"]=journal.last_error
+                if time.time()-data["checked"]>26:
+                    raise ValueError("slow cycle")
                 recent = bars["15m"][-24:]
                 data.update(time=datetime.now(PARIS).isoformat(timespec="seconds"),ok=True,
                             price=price,ask=ask,stats=stats,sides=sides,history=list(history),
-                            prices=[b["c"] for b in bars["15m"][-96:]],
+                            prices=[b["c"] for b in bars["15m"][-97:]],
                             support=min(b["l"] for b in recent),resistance=max(b["h"] for b in recent),
                             closes={tf:b[-1]["T"]+1 for tf,b in bars.items()},signal=s)
-                # One explicitly enabled delivery check; no public trigger or simulated trade.
-                until = os.getenv("RADAR_TEST_UNTIL","")
-                if hook and not tested and until.isdigit() and 0 < int(until)-time.time() <= 600:
-                    tested = True
-                    note = "🧪 TEST Radar BTC · Contrôle de livraison Render → Slack · " + data["time"] + " · Aucun signal, aucun ordre."
-                    async with session.post(hook,json={"text":note},allow_redirects=False) as r:
-                        LOG.info("Slack test accepted=%s",r.status==200 and (await r.text()).strip()=="ok")
                 if s:
                     alert = message(data,s)
                     data["text"] = alert.split(" · perte théorique")[0]
                     day = data["time"][:10]
-                    if hook and time.time() >= retry_after and not db.execute("SELECT 1 FROM short_sent WHERE day=?", (day,)).fetchone():
-                        retry_after = time.time() + 300
-                        async with session.post(hook,json={"text":alert},allow_redirects=False) as r:
-                            if r.status != 200 or (await r.text()).strip() != "ok":
-                                raise RuntimeError("delivery")
-                        db.execute("INSERT INTO short_sent VALUES (?)",(day,))
-                        db.commit()
-                        data["sent"] = True
+                    if hook and data["storage"]!="indisponible" and await asyncio.wait_for(journal.reserve(day),4):
+                        delivery="réception incertaine"
+                        try:
+                            async with session.post(hook,json={"text":alert},allow_redirects=False) as r:
+                                if r.status == 200 and (await r.text()).strip()=="ok":
+                                    delivery="sent"
+                                    data["sent"]=True
+                                else:
+                                    delivery=f"échec HTTP {r.status}"
+                        finally:
+                            await asyncio.wait_for(journal.result(day,delivery),4)
+                            data["failure"]=journal.last_error
+                            if delivery!="sent":
+                                LOG.warning("Slack delivery not confirmed")
                 if not app["short_state"].get("ok") or bool(s) != bool(app["short_state"].get("signal")) or now%300000 < 30000:
                     LOG.info("BTC short check price=%s signal=%s slack=%s",data["price"],bool(s),bool(hook))
             except Exception as exc:
                 data["error"] = type(exc).__name__
+                if isinstance(exc,ValueError) and str(exc) in ("stale quote","unreliable quote","incomplete","boundary","slow cycle"):
+                    data["error"]=str(exc)
                 if data["ok"]:
                     data["delivery_failed"] = True
                 LOG.warning("BTC short check failed: %s",data["error"])
@@ -264,19 +283,29 @@ svg{width:100%;height:100px;display:block}.tag{color:var(--muted);border:1px sol
 article.active{border-color:currentColor}article.active .tag{background:currentColor;border:0}article.active .tag b{color:#0a141b}article p{color:#eff6fa;margin:10px 0 4px}article strong{letter-spacing:1px;font-size:18px}.scroll{overflow-x:auto}table{width:100%;text-align:right;border-collapse:collapse;white-space:nowrap}th,td{padding:10px 9px;border-bottom:1px solid var(--line)}th{font-size:12px;color:var(--muted);font-weight:550}td:first-child,th:first-child{text-align:left;padding-left:0}tr:last-child td{border:0}.past{display:flex;flex-wrap:wrap;gap:14px;border-top:1px solid var(--line);padding:10px 0}footer{padding-bottom:20px}details{margin-top:12px;color:var(--muted);font-size:13px}summary{cursor:pointer}#warn{padding:20px;border:1px solid #b68b49;color:#f0c788;border-radius:12px}#state{font-size:13px}#stamp{color:var(--muted)}
 @media(max-width:740px){main,header,footer{padding-inline:12px}.hero,.sides{grid-template-columns:1fr;gap:0}.hero{gap:15px}section,article{padding:14px}td,th{padding:8px 6px}svg{height:80px}}
 </style>
-<header><b><span class="up">◉</span> RADAR BTC  <small> / Hyperliquid</small></b><span id="state"></span></header>
+<header><b><span class="up">◉</span> RADAR BTC · V4  <small> / Hyperliquid</small></b><span id="state"></span></header>
 <main><div id="warn">Synchronisation des bougies…</div><div id="body" hidden>
+<section style="border-color:#8e6636;padding:12px 18px"><b style="color:#ffcb83">Simulation uniquement · Résultats historiques négatifs</b>
+<details><summary>Test du 22 octobre au 19 décembre 2026 · Voir les hypothèses</summary>
+Premier short quotidien admissible, 6 gains nets sur 28 et −526,75 USDC cumulés. Longs et shorts sans chevauchement, 14 gains nets sur 60 et −930,51 USDC. Simulations distinctes. Sur 28 shorts, 13 ont atteint le premier pivot sans couvrir les coûts estimés. Aucune des cinq variantes testées n’a dégagé de bénéfice sur les deux périodes (octobre–novembre et décembre). Exposition fixe de 10 000 USDC renouvelée, sans limite de capital. Entrée à l’ouverture suivante, premier pivot, invalidation prioritaire, sortie après 4 h maximum. Frais 0,045 % et glissement 0,02 % par côté. Hors financement et liquidations. Clôture 5 min représentée par la clôture 15 min à la même échéance. Carnet historique non disponible.</details></section>
 <section class="hero"><div><small>BTC / USDC · PERPÉTUEL</small><h1 id="price"></h1><div id="quote" class="hint"></div></div>
-<div><div class="row"><small>Clôtures 15 min · 24 h</small><b id="delta"></b></div><svg id="chart" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Évolution des 96 dernières clôtures"></svg><div class="row hint" id="levels"></div></div></section>
+<div><div class="row"><small>Clôtures 15 min · 24 h</small><b id="delta"></b></div><svg id="chart" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Évolution des 97 dernières clôtures"></svg><div class="row hint" id="levels"></div></div></section>
 <div class="sides" id="cards"></div>
 <section><div class="row"><h2>Indicateurs</h2><small>Bougies clôturées · heure de Paris</small></div>
 <div class="scroll"><table><thead><tr><th>Unité</th><th>Tendance</th><th>EMA 20</th><th>EMA 50</th><th>RSI 14</th><th>Vol. relatif</th><th>ATR 14</th><th>MACD hist.</th><th>Stoch K / D</th></tr></thead><tbody id="matrix"></tbody></table></div>
 <details><summary>Comment lire le radar ?</summary>La tendance compare la clôture aux EMA 20 et 50. Le volume est comparé aux 20 bougies précédentes. L’ATR de Wilder mesure la volatilité en dollars. Le MACD utilise 12/26/9 et le Stoch RSI 14/14/3/3. Les extrêmes de RSI ne déclenchent aucune alerte à eux seuls. Une confirmation demande un rejet suivi d’une rupture ou une cassure suivie d’un retour sur le niveau, puis un contexte 1 h favorable et un contrôle 5 min. Les pivots indiqués sont des zones à surveiller. Le filtre de distance utilise la moyenne simple des 14 dernières amplitudes vraies. Les scénarios trop éloignés pour une marge isolée ×20 sont écartés.</details></section>
-<section><div class="row"><h2>Dernières détections</h2><small>Archives · 12 dernières depuis le démarrage du serveur</small></div><div id="history" class="hint"></div></section>
+<section><div class="row"><h2>Dernières détections</h2><small>Archives · 12 dernières · sauvegarde navigateur</small></div><div id="history" class="hint"></div></section>
 </div></main><footer class="row"><span id="stamp"></span><span>Lecture seule · Aucun ordre automatique · Contrôle toutes les 30 s</span></footer>
 <script>
 const el=id=>document.getElementById(id), num=(x,n=0)=>Number.isFinite(x)?x.toLocaleString('fr-FR',{minimumFractionDigits:n,maximumFractionDigits:n}):'—', usd=x=>num(x)+' $';
 const clock=(t,date=false)=>new Date(t).toLocaleString('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit',...(date?{day:'2-digit',month:'2-digit',second:'2-digit'}:{})});
+function saved(items){
+try{
+const key='radar4-events',stored=JSON.parse(localStorage.getItem(key)||'[]');
+const valid=x=>x&&['LONG','SHORT'].includes(x.side)&&[x.price,x.stop,x.at].every(Number.isFinite)&&/^(LONG|SHORT)-[0-9]+$/.test(x.id);
+const list=Array.from(new Map([...stored,...items].filter(valid).map(x=>[x.id,x])).values()).sort((x,y)=>y.at-x.at).slice(0,12);
+localStorage.setItem(key,JSON.stringify(list));return list
+}catch{return items}}
 function draw(d){
 let p=d.prices,lo=Math.min(...p),hi=Math.max(...p),change=100*(p.at(-1)/p[0]-1),color=change>=0?'#52e0bd':'#ff8997';
 el('price').textContent=usd(d.price);el('quote').textContent='Achat au marché ≈ '+usd(d.ask)+' · Vente ≈ '+usd(d.price);
@@ -286,12 +315,13 @@ el('chart').innerHTML='<defs><linearGradient id="shade" x2="0" y2="1"><stop stop
 el('levels').innerHTML='<span>Support 6 h <b>'+usd(d.support)+'</b></span><span>Résistance 6 h <b>'+usd(d.resistance)+'</b></span>';
 let live=d.sides.filter(s=>s.active).map(s=>s.side).join(' ');
 document.title=(live||'BTC')+' · '+usd(d.price)+' | Radar';
-el('cards').innerHTML=d.sides.map(s=>'<article class="'+s.side+(s.active?' active':'')+'"><div class="row"><strong>'+(s.side==='LONG'?'↗ LONG':'↘ SHORT')+'</strong><span class="tag"><b>'+(s.active?'CONFIRMÉ':'EN ATTENTE')+'</b></span></div><p>'+s.note+'</p><small>'+(s.confirm||'Confirmation 1 h absente')+'</small>'+(s.active?'<p>Prix observé <b>'+usd(s.price)+'</b> · Pivot '+usd(s.level)+'<br>Invalidation <b>'+usd(s.stop)+'</b><br>'+(s.side==='LONG'?'Résistances ':'Supports ')+s.levels.map(usd).join(' / ')+'</p>':'')+'</article>').join('');
+el('cards').innerHTML=d.sides.map(s=>'<article class="'+s.side+(s.active?' active':'')+'"><div class="row"><strong>'+(s.side==='LONG'?'↗ LONG':'↘ SHORT')+'</strong><span class="tag"><b>'+(s.active?'DÉTECTÉ':'EN ATTENTE')+'</b></span></div><p>'+s.note+'</p><small>'+(s.confirm||'Confirmation 1 h absente')+'</small>'+(s.active?'<p>Prix observé <b>'+usd(s.price)+'</b> · Pivot '+usd(s.level)+'<br>Invalidation <b>'+usd(s.stop)+'</b><br>'+(s.side==='LONG'?'Résistances ':'Supports ')+s.levels.map(usd).join(' / ')+'<br><b class="'+(s.net_target<=0?'down':'')+'">'+(s.net_target<=0?'Objectif sous les frais estimés':'Objectif après coûts')+'</b> · '+num(s.net_target/100,2)+' % du nominal<br>Risque estimé · '+num(Math.abs(s.net_stop)/100,2)+' % du nominal</p>':'')+'</article>').join('');
 el('matrix').innerHTML=Object.entries(d.stats).map(([tf,x])=>{
 const t=x.close>x.ema20&&x.ema20>x.ema50?1:x.close<x.ema20&&x.ema20<x.ema50?-1:0;
 return '<tr><td><b>'+tf+'</b> <small>'+clock(d.closes[tf])+'</small></td><td class="'+(t>0?'up':t<0?'down':'hint')+'">'+(t>0?'Hausse':t<0?'Baisse':'Mixte')+'</td><td>'+num(x.ema20)+'</td><td>'+num(x.ema50)+'</td><td>'+num(x.rsi,1)+'</td><td>'+num(x.rvol,2)+' ×</td><td>'+usd(x.atr)+'</td><td class="'+(x.hist>0?'up':'down')+'">'+num(x.hist,2)+'</td><td>'+num(x.k,1)+' / '+num(x.d,1)+'</td></tr>'}).join('');
-el('history').innerHTML=d.history.map(x=>'<div class="past"><span>'+clock(x.at*1000,true)+'</span><b class="'+x.side+'">'+x.side+'</b><span>Détecté à '+usd(x.price)+'</span><span>Invalidation initiale '+usd(x.stop)+'</span></div>').join('')||'Aucune détection enregistrée depuis le démarrage.';
-el('state').textContent='● Suivi actif · '+clock(d.checked*1000,true)+' Paris';el('stamp').textContent='Slack · shorts uniquement · '+(d.error?'erreur d’envoi':d.slack?'configuré':'non configuré');
+el('history').innerHTML=saved(d.history).map(x=>'<div class="past"><span>'+clock(x.at*1000,true)+'</span><b class="'+x.side+'">'+x.side+'</b><span>Détecté à '+usd(x.price)+'</span><span>Invalidation initiale '+usd(x.stop)+'</span></div>').join('')||'Aucune détection enregistrée.';
+el('state').textContent='● Suivi actif · '+clock(d.checked*1000,true)+' Paris';el('stamp').textContent='Stockage '+d.storage+' · Slack shorts · '+(d.failure|| (d.error?'erreur de transmission':d.storage==='indisponible'?'suspendu':d.slack?'configuré':'non configuré'));
+el('stamp').style.color=d.failure||d.error||d.storage==='indisponible'?'#ff8997':'';
 el('body').hidden=false;el('warn').hidden=true
 }
 let checked=0,busy=false;

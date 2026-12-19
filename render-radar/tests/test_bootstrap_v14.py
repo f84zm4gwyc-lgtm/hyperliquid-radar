@@ -96,7 +96,16 @@ class BootstrapChecks(unittest.TestCase):
                     self.assertEqual(len(bootstrap.get_public_bars(coin,tf,now=BASE_NOW)),250)
             fetch.assert_called_once()
 
-    def test_get_bars_public_avoids_rest(self):
+    def test_missing_last_close_falls_back_to_rest(self):
+        candles=bootstrap.parse_archive(gz(self.doc),now=BASE_NOW)[('BTC','15m')]
+        with patch.object(app.time,'time',return_value=BASE_NOW+900), patch.object(app,'get_public_bars',return_value=candles):
+            with patch.object(app,'read_rest_with_backoff',side_effect=ValueError('rate limited')) as rest:
+                with self.assertRaisesRegex(ValueError,'rate limited'):
+                    app.get_bars('BTC','15m')
+                rest.assert_called_once()
+
+    @patch.object(app.time,'time',return_value=BASE_NOW)
+    def test_get_bars_public_avoids_rest(self,clock):
         with patch.object(app,'get_public_bars',return_value=bootstrap.parse_archive(gz(self.doc),now=BASE_NOW)[('BTC','15m')]):
             with patch.object(app,'read_rest_with_backoff',side_effect=AssertionError('REST should not be called')):
                 result=app.get_bars('BTC','15m')
@@ -109,3 +118,4 @@ class BootstrapChecks(unittest.TestCase):
                 rest.assert_called_once()
 
 if __name__=='__main__':unittest.main()
+

@@ -69,6 +69,9 @@ def get_bars(coin,tf):
     # 429s on shared-IP free hosts; reject stale/invalid cache fail-closed.
     try:
         bars=get_public_bars(coin,tf)
+        step=TF_MS[tf]
+        if bars[-1]["T"]+1 != (int(time.time()*1000)-1500)//step*step:
+            raise BootstrapError("cache missing last close")
         LOG.info('Historical %s %s loaded from validated PUBLIC GitHub cache',coin,tf)
         return bars
     except BootstrapError as exc:
@@ -328,6 +331,8 @@ async def stop_app(app):
     await asyncio.gather(app['short_task'],return_exceptions=True)
     for name in ('ws_task','history_task'):app[name].cancel()
     await asyncio.gather(app['ws_task'],app['history_task'],return_exceptions=True)
+    if app.get("journal"):
+        await app["journal"].close()
     app['engine'].conn.close()
 
 
@@ -356,6 +361,7 @@ def main():
     app=web.Application();app.router.add_get('/healthz',healthz);app.router.add_get('/status',status);app.router.add_get('/watch-only',watch_only_events)
     app.router.add_get('/btc-short.json',short_watch.status)
     app.router.add_get('/btc-short',short_watch.live)
+    app.router.add_get('/',short_watch.live)
     app.on_startup.append(start_app);app.on_cleanup.append(stop_app)
     web.run_app(app,host='0.0.0.0',port=PORT)
 
