@@ -1,6 +1,7 @@
 """BTC monitoring only. No account or order endpoints."""
 import asyncio
 import logging
+import math
 import os
 import time
 from datetime import datetime
@@ -72,6 +73,10 @@ def setup(bars, px, stats):
     stop = max(first["h"], last["h"]) + 0.1*a
     if stop >= px*1.05/1.0125:
         return
+    # Once broken, a setup cannot be reactivated during this 15m interval.
+    if any(b["h"] >= stop or b["c"] >= level for b in bars["5m"]
+           if b["t"] > last["T"]):
+        return
     lows = sorted({b["l"] for tf in ("15m","1h","4h")
                    for i,b in enumerate(bars[tf]) if 0<i<len(bars[tf])-1
                    and bars[tf][i-1]["l"]>b["l"]<bars[tf][i+1]["l"]
@@ -102,11 +107,24 @@ async def closed(session, tf, now, cache):
 def message(data, s):
     px = data["price"]
     levels = " / ".join(f"{x:.0f}" for x in s["supports"])
-    return (f"BTC perp · Hyperliquid · {data['time']} Paris · {px:.0f} $\n"
+    return (f"BTC perp · Hyperliquid · Bid · {data['time']} Paris · {px:.0f} $\n"
+            f"MACD 4 h (hist.) {data['stats']['4h']['hist']:+.1f} · "
             f"Short potentiel · {s['reason']} à {s['level']:.0f} $ (15 min), {s['confirm']}.\n"
             f"Invalidation {s['stop']:.0f} $ · supports {levels} $ · "
             f"perte théorique {10000*(s['stop']/px-1):.0f} USDC sur 500 ×20 hors frais. "
             f"Liquidation isolée estimée {px*1.05/1.0125:.0f} $. Aucun ordre.")
+
+
+def verified_bid(engine, now):
+    mark = engine.mark.get("BTC", {})
+    book = engine.book.get("BTC", {})
+    if not engine.connected or any(not 0 <= now-q.get("_ts",0) < 30 for q in (book, mark)):
+        raise ValueError("stale quote")
+    bid, ask, ref = book["bid"], book["ask"], mark["mark"]
+    if not (0 < bid < ask and math.isfinite(ask) and math.isfinite(ref)
+            and ask-bid <= bid*0.0005 and abs(ref-bid) <= bid*0.002):
+        raise ValueError("unreliable quote")
+    return bid
 
 
 async def watch(app):
@@ -118,6 +136,8 @@ async def watch(app):
     db = engine.conn
     db.execute("CREATE TABLE IF NOT EXISTS short_sent(day TEXT PRIMARY KEY)")
     db.commit()
+    blocked = None
+    retry_after = 0
     async with ClientSession(timeout=ClientTimeout(total=5)) as session:
         while True:
             start = time.monotonic()
@@ -125,29 +145,42 @@ async def watch(app):
                         slack=bool(hook), ok=False, checked=time.time())
             try:
                 now = int(time.time()*1000)
+                if now % 300000 < 3000:
+                    await asyncio.sleep(3)
+                    now = int(time.time()*1000)
                 bars = {tf: await closed(session,tf,now,cache) for tf in ("5m","15m","1h","4h")}
-                mark = engine.mark.get("BTC",{})
-                if not engine.connected or not 0<=time.time()-mark.get("_ts",0)<30:
-                    raise ValueError("stale mark")
+                price = verified_bid(engine, time.time())
                 if int(time.time())//300 != now//300000:
                     raise ValueError("boundary")
                 stats = {tf:indicators(b) for tf,b in bars.items()}
-                s = setup(bars,mark["mark"],stats)
-                data.update(ok=True,price=mark["mark"],stats=stats,
+                s = setup(bars,price,stats)
+                stamp = bars["15m"][-1]["T"]
+                if s and (engine.mark["BTC"]["mark"] >= s["stop"] or
+                          any(b["h"] >= s["stop"] for b in
+                              engine.bars.get(("BTC","5m"),{}).values() if b["t"] > stamp)):
+                    blocked = stamp
+                if stamp == blocked:
+                    s = None
+                data.update(time=datetime.now(PARIS).isoformat(timespec="seconds"),ok=True,price=price,stats=stats,
                             closes={tf:b[-1]["T"]+1 for tf,b in bars.items()},signal=s)
                 if s:
-                    data["text"] = message(data,s)
+                    alert = message(data,s)
+                    data["text"] = alert.split(" · perte théorique")[0]
                     day = data["time"][:10]
-                    if hook and not db.execute("SELECT 1 FROM short_sent WHERE day=?", (day,)).fetchone():
-                        async with session.post(hook,json={"text":data["text"]},allow_redirects=False) as r:
+                    if hook and time.time() >= retry_after and not db.execute("SELECT 1 FROM short_sent WHERE day=?", (day,)).fetchone():
+                        retry_after = time.time() + 300
+                        async with session.post(hook,json={"text":alert},allow_redirects=False) as r:
                             if r.status != 200 or (await r.text()).strip() != "ok":
                                 raise RuntimeError("delivery")
                         db.execute("INSERT INTO short_sent VALUES (?)",(day,))
                         db.commit()
                         data["sent"] = True
-                LOG.info("BTC short check price=%s signal=%s slack=%s",data["price"],bool(s),bool(hook))
+                if not app["short_state"].get("ok") or bool(s) != bool(app["short_state"].get("signal")) or now%300000 < 30000:
+                    LOG.info("BTC short check price=%s signal=%s slack=%s",data["price"],bool(s),bool(hook))
             except Exception as exc:
                 data["error"] = type(exc).__name__
+                if data["ok"]:
+                    data["delivery_failed"] = True
                 LOG.warning("BTC short check failed: %s",data["error"])
             app["short_state"].clear()
             app["short_state"].update(data)
