@@ -113,8 +113,8 @@ def assess(bars, px, stats, long=False):
         return wait("Aucun pivot suivant identifiable")
     levels = [sign*targets[0]] + [sign*x for x in targets if x>targets[0]+0.5*a][:1]
     def net(out):
-        ratio=out*(1+sign*0.0002)/(px*(1-sign*0.0002))
-        return round(10000*(-sign*(ratio-1)-0.00045*(1+ratio)),2)
+        ratio=out*(1-sign*0.0002)/(px*(1+sign*0.0002))
+        return round(10000*(sign*(ratio-1)-0.00045*(1+ratio)),2)
     state.update(active=True,note=reason,stop=sign*stop,levels=levels,price=px,
                  net_target=net(levels[0]),net_stop=net(sign*stop))
     state["resistances" if long else "supports"] = levels
