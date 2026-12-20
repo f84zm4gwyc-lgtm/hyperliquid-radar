@@ -21,6 +21,8 @@ from time import sleep
 
 from aiohttp import web
 import short_watch
+import macro_context
+import desk
 import paper48
 from websockets.asyncio.client import connect
 
@@ -322,6 +324,7 @@ async def history_loop(engine):
 async def start_app(app):
     engine=MarketEngine();engine.open_db();app['engine']=engine
     app['short_state']={}
+    app['macro_tasks']=[asyncio.create_task(macro_context.monitor()),asyncio.create_task(desk.poll(app))]
     app['short_task']=asyncio.create_task(short_watch.watch(app))
     app['history_task']=asyncio.create_task(history_loop(engine))
     app['ws_task']=asyncio.create_task(consume_ws(engine))
@@ -331,6 +334,8 @@ async def start_app(app):
 
 
 async def stop_app(app):
+    for task in app.get('macro_tasks',[]):task.cancel()
+    await asyncio.gather(*app.get('macro_tasks',[]),return_exceptions=True)
     if app.get("lab_task"):
         app['lab_task'].cancel()
         await asyncio.gather(app['lab_task'],return_exceptions=True)

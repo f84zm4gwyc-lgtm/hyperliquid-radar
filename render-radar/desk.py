@@ -1,5 +1,6 @@
 """Read-only companion to the V4 monitor. Never alters a detection or posts messages."""
-import asyncio, time, re, logging
+import asyncio, time, re, logging, json
+import macro_context
 from urllib.parse import urlsplit
 from email.utils import parsedate_to_datetime
 from xml.etree import ElementTree as ET
@@ -14,25 +15,27 @@ FEEDS={
  'BCE':('https://www.ecb.europa.eu/rss/press.html','ecb.europa.eu')}
 KEY=re.compile(r'\b(bitcoin|btc|fed|fomc|inflation|cpi|payrolls?|interest rates?|treasur(?:y|ies)|tariffs?|powell|usdt|stablecoins?|hack|liquidations?|sec|crypto market|binance|hyperliquid|oil prices?)\b',re.I)
 NEWS={}
-task=None
+
 
 def parse(raw,host,now):
     if b'<!DOCTYPE' in raw.upper() or b'\0' in raw: raise ValueError()
     items=ET.fromstring(raw).findall('.//item')
     if not items:raise ValueError()
-    out=[]
+    out=[];valid=0
     for item in items[:80]:
         title=' '.join((item.findtext('title') or '').split())[:220]
         link=(item.findtext('link') or '').strip()
         try:
             u=urlsplit(link)
-            if u.scheme!='https' or u.hostname not in (host,'www.'+host) or u.username:continue
+            if u.scheme!='https' or u.hostname not in (host,'www.'+host) or u.username or u.port not in (None,443) or chr(92) in link:continue
             dt=parsedate_to_datetime(item.findtext('pubDate') or '')
             if dt.tzinfo is None:continue
             ts=int(dt.timestamp())
+            if title and ts<=now:valid+=1
         except Exception:continue
         if title and 0<=now-ts<=72*3600 and (host in ('federalreserve.gov','ecb.europa.eu') or KEY.search(title)):
             out.append([ts,title,link])
+    if not valid and len(items)>1:raise ValueError('no dated links')
     return sorted(out,reverse=True)[:8]
 
 async def fetch_news():
@@ -40,27 +43,50 @@ async def fetch_news():
         async def one(name,url,host):
             try:
                 async with session.get(url,allow_redirects=False) as r:
-                    if r.status!=200:raise ValueError(r.status)
+                    if r.status in (301,302,307,308):
+                        from urllib.parse import urljoin
+                        target=urljoin(url,r.headers.get('Location',''))
+                        u=urlsplit(target)
+                        if u.scheme!='https' or u.hostname not in (host,'www.'+host) or u.username or u.port not in (None,443):raise ValueError('redirect rejected')
+                        r=await session.get(target,allow_redirects=False)
+                    if r.status!=200:
+                        r.release()
+                        raise ValueError(r.status)
                     raw=bytearray()
                     async for piece in r.content.iter_chunked(32768):
                         raw.extend(piece)
-                        if len(raw)>1500000:raise ValueError()
+                        if len(raw)>3500000:
+                            r.release()
+                            raise ValueError('size')
                     items=await asyncio.to_thread(parse,bytes(raw),host,time.time())
                     return name,items
             except Exception as e:
-                logging.info('RSS %s unavailable %s',name,type(e).__name__)
+                logging.info('RSS %s unavailable %s %s',name,type(e).__name__,str(e)[:35])
                 return name,None
         return dict(await asyncio.gather(*(one(n,*v) for n,v in FEEDS.items())))
 
 async def update():
-    try: NEWS.update(at=time.time(),feeds=await fetch_news())
-    except Exception: NEWS.update(at=time.time(),feeds={n:None for n in FEEDS})
+    try: feeds=await fetch_news()
+    except Exception: feeds={n:None for n in FEEDS}
+    NEWS.update(at=int(time.time()),feeds=feeds)
 
 def news():
-    global task
-    if time.time()-NEWS.get('at',0)>300 and (not task or task.done()):
-        task=asyncio.create_task(update())
-    return NEWS if time.time()-NEWS.get('at',0)<600 else {}
+    now=time.time()
+    data=NEWS.copy() if 0<=now-NEWS.get('at',0)<600 else {}
+    data['macro']=macro_context.summary(now)
+    return data
+
+async def poll(app):
+    while True:
+        try:
+            await update()
+            m=news()['macro']
+            radar=app.get('short_state',{})
+            fresh=radar.get('ok') and 0<=time.time()-radar.get('checked',0)<65
+            signals=[x.get('side') for x in radar.get('sides',[]) if x.get('active')] if fresh else None
+            logging.info('MACRO SNAP %s',json.dumps(dict(at=m['checked'],signals=signals,price=radar.get('price') if fresh else None,state=m['state'],missing=m['missing'],next=[(e['key'],e['at'],e['quality']) for e in m['events'][:3]],rates=m['rates'],feeds={k:len(v) if v is not None else None for k,v in NEWS['feeds'].items()}),separators=(',',':')))
+        except Exception:logging.exception('MACRO poll')
+        await asyncio.sleep(300)
 
 def panel(bars,stats,sides,price,ask,cache,indicator):
     series={}
@@ -109,6 +135,10 @@ HTML=r"""
 #extras details{margin:12px 0}#extras summary{cursor:pointer;color:#abccd7}
 #extras .check{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid #182a34}
 #extras .score{font-size:24px;font-weight:700}
+#extras .macroNote{border-left:3px solid #76c4ff;background:#0b1821;padding:13px 15px;margin:12px 0;border-radius:4px 12px 12px 4px;overflow-wrap:anywhere}
+#extras .macroNote.warn{border-color:#ffc474}
+#extras .macroNote small{display:block;margin-top:5px}
+#extras #agenda a{color:#8fceff}
 #rawV4{padding:10px 0;color:#a6bbc5}
 @media(max-width:540px){#extras .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#extras .box{padding:10px}#extras #lead{padding:14px}}
 </style>
@@ -141,7 +171,7 @@ HTML=r"""
 <div id="sources"></div>
 <nav id="filters"><button data-filter="all" aria-pressed="true">Tout</button><button data-filter="btc">Bitcoin &amp; crypto</button><button data-filter="eco">Économie</button></nav>
 <div class="stories" id="stories"></div>
-<p class="hint">Titres originaux · 72 dernières heures · Actualisation automatique environ toutes les 5 min, page active. Le tri par mots-clés ne mesure ni la surprise économique ni l’effet sur le cours.</p>
+<p class="hint">Titres originaux · 72 dernières heures · Actualisation toutes les 5 min quand le serveur fonctionne. Un flux sans titre récent peut être joignable. Le tri par mots-clés ne mesure ni la surprise économique ni l’effet sur le cours.</p>
 <div class="line"><small>Calendriers officiels · </small><a target="_blank" rel="noopener noreferrer" href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm">FOMC ↗</a> · <a target="_blank" rel="noopener noreferrer" href="https://www.bls.gov/schedule/">Inflation et emploi US ↗</a></div>
 </section></div>
 """
@@ -196,8 +226,9 @@ let filter='all';
 function newsList(){
  const feeds=snap.news?.feeds||{},items=[],seen=new Set();
  for(const [name,v] of Object.entries(feeds))for(const [ts,title,url] of v||[]){
- if(seen.has(title)||Date.now()/1000-ts>72*3600)continue;
- seen.add(title);
+ const key=title.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()||url;
+ if(seen.has(key)||Date.now()/1000-ts>72*3600)continue;
+ seen.add(key);
  const central=['Fed','BCE'].includes(name);
  const impact=/FOMC|rate (cut|hike|decision)|monetary policy decision|consumer price index|inflation data|nonfarm|CPI\b|interest rates?|payrolls|hack(ed)?\b|exploit\b|ETF (approval|rejection)/i.test(title);
  const eco=central||/inflation|Fed\b|payrolls|CPI\b|interest rates?|FOMC|treasury/i.test(title);
@@ -210,13 +241,14 @@ function plans(){
  const d=snap,b=d.desk.band,range=a=>a.map(usd).join(' – '),pp=d.desk.plans;
  const index=d.sides.findIndex(x=>x.active),active=index>=0,early=pp.find(x=>x.early),p=active?pp[index]:early;
  const news=newsList(),flags=news.filter(x=>x.flag),feeds=Object.values(d.news?.feeds||{}),live=feeds.filter(Array.isArray).length;
- const context=flags.length?'Vérifier '+flags.length+' actualité(s) récente(s) avant toute décision':!news.length?'Contexte macro non vérifié':live<4?'Couverture partielle · ouvrir les actualités':'Aucun titre sensible repéré sur 6 h · couverture partielle';
+ const context=flags.length?'Vérifier '+flags.length+' actualité(s) récente(s) avant toute décision':!news.length?'Aucun titre récent vérifié':live<Object.keys(feeds).length?'Couverture partielle · ouvrir les actualités':'Aucun titre sensible repéré sur 6 h';
  const h=active?(p.eligible?'Simulation '+p.side+' · 12 h max':'À l’écart · filtre non validé'):early?'Préalerte '+p.side+' · attendre':'Attendre une configuration';
  const wait=early?early.label+' · pivot '+usd(early.trigger)+' · prochaine clôture '+clock(d.closes['15m']+900000)+' Paris':'Aucune entrée confirmée. Surveille la réaction du prix aux zones ci-dessous.';
  el('lead').innerHTML='<div class="row"><span class="eyebrow blue">BTC perp · simulation uniquement</span><small>'+clock(d.checked*1000,true)+' Paris</small></div><h2>'+h+'</h2>'+
  (active&&p.eligible?'<small>Plan expérimental déficitaire sur le test · cours et niveaux mobiles</small>'+sizePlan({...d.sides[index],levels:p.targets,stop:p.stop},+el('margin').value,+el('risk').value,+el('lev').value,d.stats['15m'].atr):
  '<p>'+(active?'Signal V4 sans soutien suffisant du volume ou de la tendance 4 h.':wait)+'</p><div class="metrics">'+metric('Entrée','Attendre')+metric('Levier','Aucun')+metric('TP / SL','Non fixés')+'</div>')+
- '<div class="row line"><span class="gold">'+context+'</span><button id="review">Voir les news ↗</button></div><small>Rejeu 12 h · 17 gains nets / 44 · −14,36 USDC · Probabilité de réussite inconnue</small>';
+ '<div class="row line"><span class="gold">'+context+'</span><button id="review">Détail macro ↗</button></div><small>Rejeu 12 h · 17 gains nets / 44 · −14,36 USDC · Probabilité de réussite inconnue</small>';
+ macroBox(el('lead'));
  if(flags.length){
  const summary=document.createElement('p');summary.textContent=flags[0].name+' · '+flags[0].title;summary.className='hint';el('lead').append(summary)
  }
@@ -230,28 +262,59 @@ function plans(){
 }
 function headlines(){
  const n=snap.news||{};
- el('when').textContent=n.at?'Mis à jour le '+clock(n.at*1000,true)+' · Paris':'Flux en cours de chargement';
- el('sources').textContent=Object.entries(n.feeds||{}).map(([name,v])=>name+' '+(v?v.length:'indisponible')).join('　•　');
+ el('when').textContent=n.at?'Dernière tentative le '+clock(n.at*1000,true)+' · Paris':'Flux en cours de chargement';
+ el('sources').textContent=Object.entries(n.feeds||{}).map(([name,v])=>name+' · '+(v?v.length+' titre(s)':'indisponible')).join('　•　');
  const box=el('stories');box.replaceChildren();
  const items=newsList().filter(i=>filter==='all'||filter===i.group);
  if(!items.length)box.textContent='Aucun titre vérifiable affiché pour ce filtre.';
  for(const i of items){
  const div=document.createElement('div'),desc=document.createElement('small'),link=document.createElement('a'),tag=document.createElement('span');
  div.className='story';tag.className=i.flag?'gold':i.group==='eco'?'blue':'up';tag.textContent=(i.flag?'À vérifier · ':'')+i.label;
- desc.textContent=i.name+'　·　'+clock(i.ts*1000,true)+' Paris';link.textContent=i.title+' ↗';link.href=i.url;link.target='_blank';link.rel='noopener noreferrer';div.append(tag,link,desc);box.append(div)
+ desc.textContent=(['Fed','BCE'].includes(i.name)?'Source officielle · ':'Presse · ')+i.name+'　·　'+clock(i.ts*1000,true)+' Paris';link.textContent=i.title+' ↗';link.href=i.url;link.target='_blank';link.rel='noopener noreferrer';div.append(tag,link,desc);box.append(div)
  }
 }
 el('filters').onclick=e=>{if(e.target.dataset.filter){filter=e.target.dataset.filter;choose('filters','filter',filter);headlines()}};
+function mnode(root,tag,text,cls=''){
+ const e=document.createElement(tag);e.className=cls;e.textContent=text;root.appendChild(e);return e
+}
+function mtime(ts){return new Date(ts*1000).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}
+function macroBox(root){
+ const m=snap.news?.macro,prior=root.querySelector('.macroNote');if(prior)prior.remove();
+ const box=mnode(root,'div','','macroNote');
+ if(!m||Math.abs(Date.now()/1000-m.checked)>120){mnode(box,'b','Macro · données à actualiser','gold');return}
+ const near=m.state==='proche',soon=m.state==='horizon',partial=m.state==='partiel';
+ const title=near?'Vigilance · publication proche':soon?'Annonce pendant les 12 prochaines heures':partial?'Calendrier partiel · vérification nécessaire':'Aucune annonce suivie sous 12 h';
+ if(near||soon||partial)box.classList.add('warn');
+ mnode(box,'b',title,near||soon||partial?'gold':'blue');
+ const first=m.events[0];
+ if(first)mnode(box,'div',m.events.filter(e=>e.at===first.at).map(e=>e.name).join(' + ')+' · '+mtime(first.at)+' Paris'+(first.quality!=='live'?' · à reconfirmer':''));
+ if(near)mnode(box,'small','De 60 min avant à 30 min après la publication, vérifier les chiffres et la réaction du BTC.');
+ if(m.missing.length)mnode(box,'small','Calendriers non synchronisés · '+m.missing.join(', '));
+ mnode(box,'small','Contexte informatif · aucun sens de marché déduit. Les critères techniques restent inchangés.');
+}
 function agendaView(){
- const m=snap.market||{}, e=m.events||[];
- el('agenda').innerHTML='<div class="row"><h2>Prochains rendez-vous US</h2><small>Heure de Paris · '+(m.bls?'BLS synchronisé':'calendrier partiel · vérifier les sources')+'</small></div>';
- for(const [date,name] of e.filter(a=>Date.parse(a[0])>Date.now()-1800000).slice(0,4)){
-  const line=document.createElement('div');line.className='line row';
-  const near=Math.abs(Date.parse(date)-Date.now())<=3600000;
-  line.textContent=(near?'Vigilance · ':'')+name+'  ·  '+new Date(date).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});
-  if(near)line.classList.add('gold');
-  el('agenda').appendChild(line)
+ const root=el('agenda'),m=snap.news?.macro;
+ root.replaceChildren();macroBox(root);
+ if(!m)return;
+ mnode(root,'h2','Agenda américain · heure de Paris');
+ mnode(root,'small','Calendriers relus toutes les 30 min sur serveur actif. Les décalages horaires sont pris en compte.');
+ for(const e of m.events.slice(0,10)){
+  const line=mnode(root,'div','','line row');
+  mnode(line,'b',e.name,Math.abs(e.at-m.checked)<=3600?'gold':'');
+  mnode(line,'span',mtime(e.at));
+  const link=mnode(line,'a',e.source+' · '+(e.quality==='live'?'synchronisé':e.quality==='cache'?'en cache':'date à reconfirmer')+' ↗');
+  link.href=e.url;link.target='_blank';link.rel='noopener noreferrer';
  }
+ if(!m.events.length)mnode(root,'p','Aucun rendez-vous vérifiable. Consulter les calendriers officiels.');
+ mnode(root,'small',Object.entries(m.sources).map(([k,t])=>k+' vérifié le '+mtime(t)).join(' · '));
+ mnode(root,'h2','Taux américains');
+ const y=m.rates;
+ if(y){
+  const grid=mnode(root,'div','','metrics');
+  y.values.forEach((v,i)=>{const card=mnode(grid,'div','','box');mnode(card,'small',(i?'10 ans':'2 ans')+' · '+y.date);mnode(card,'b',v.toFixed(2).replace('.',',')+' %');mnode(card,'small',(y.bp[i]>0?'+':'')+y.bp[i]+' points de base depuis le '+y.prev)});
+ }else mnode(root,'p','Taux récents indisponibles. Aucune valeur estimée.');
+ for(const series of ['DGS2','DGS10']){const a=mnode(root,'a','FRED · '+series+' ↗　');a.href='https://fred.stlouisfed.org/series/'+series;a.target='_blank';a.rel='noopener noreferrer'}
+ mnode(root,'p','Données quotidiennes. Les taux éclairent le contexte, sans prédire la réaction du BTC. Les attentes du marché ne sont pas mesurées.','hint')
 }
 function liquid(){
  const f=snap.market?.flow, target=el('flow');
