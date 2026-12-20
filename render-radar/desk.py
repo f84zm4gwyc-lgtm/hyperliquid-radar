@@ -74,7 +74,23 @@ def news():
     now=time.time()
     data=NEWS.copy() if 0<=now-NEWS.get('at',0)<600 else {}
     data['macro']=macro_context.summary(now)
+    if FUND and 0<=now-FUND['at']/1000<4500:data['paid']=FUND.copy()
     return data
+
+FUND={}
+async def funding():
+    import paper48
+    h=3600000
+    now=int(time.time()*1000)
+    end=(now-90000)//h*h
+    if FUND.get('at')==end:return
+    async with ClientSession(timeout=ClientTimeout(total=10)) as client:
+        rows=await paper48.fetch(client,dict(type='fundingHistory',coin='BTC',startTime=end-96*h,endTime=now))
+    rates=paper48.rates_from(rows)
+    if any(t not in rates for t in range(end-95*h,end+h,h)):raise ValueError('funding gap')
+    for first in range(end-95*h,end+h,24*h):
+        logging.info('J30 RATES %s',json.dumps([first,[rates[t] for t in range(first,first+24*h,h)]],separators=(',',':')))
+    FUND.update(at=end,rate=rates[end])
 
 async def poll(app):
     while True:
@@ -86,6 +102,8 @@ async def poll(app):
             signals=[x.get('side') for x in radar.get('sides',[]) if x.get('active')] if fresh else None
             logging.info('MACRO SNAP %s',json.dumps(dict(at=m['checked'],signals=signals,price=radar.get('price') if fresh else None,state=m['state'],missing=m['missing'],next=[(e['key'],e['at'],e['quality']) for e in m['events'][:3]],rates=m['rates'],feeds={k:len(v) if v is not None else None for k,v in NEWS['feeds'].items()}),separators=(',',':')))
         except Exception:logging.exception('MACRO poll')
+        try:await funding()
+        except Exception as exc:logging.warning('J30 rates unavailable %s',type(exc).__name__)
         await asyncio.sleep(300)
 
 def panel(bars,stats,sides,price,ask,cache,indicator):
@@ -156,13 +174,16 @@ HTML=r"""
 <div class="row"><h2>Progression du scénario</h2><small>Critères observés · aucune probabilité calculée</small></div>
 <div id="ideas" class="pair"></div>
 <div id="bands" class="pair"></div>
-<div class="row"><b>Réglages de simulation</b><small>Marge isolée · USDC</small></div>
-<div class="row"><label>Marge disponible <input id="margin" type="number" min="10" max="100000" value="500"></label><label>Perte visée au SL <input id="risk" type="number" min="0.1" step="0.1" value="5"></label><label>Comparer à ×<input id="lev" type="number" min="1" max="40" value="20"></label></div>
+<div class="row"><b>Simulation E · règles J30</b><small>Compte fictif 10 000 USDC · risque maximal visé 0,25 %</small></div>
+<p id="fund30" class="hint"></p>
+<small>Calcul au cours affiché, indépendant du journal différé et de ses pauses. L attend 15 min puis simule une limite au pivot pendant 15 min. Aucun ordre réel.</small>
+<div class="row"><label>Marge max. <input id="margin" type="number" min="100" max="500" value="500"></label><label>Risque max. au SL <input id="risk" type="number" min="0.1" max="25" step="0.1" value="25"></label><label>Comparer à ×<input id="lev" type="number" min="1" max="40" value="5"></label></div>
+<small>Réglages locaux en USDC. Modifier ces valeurs ne change pas J30. Le comparateur autorise ×1 à ×40 pour la même quantité.</small>
 <details><summary>Quand le radar prévient-il ?</summary>
 <p>Préalerte dans les cinq premières minutes après une clôture 15 min. Il faut une cassure proche ou un rejet près du pivot, un volume d’au moins 1,2 fois sa moyenne, une direction 1 h confirmée par le prix ou le MACD et une clôture 4 h du bon côté de l’EMA 20. Sur Slack, une tentative par jour de Paris au maximum, espacée de huit heures de la précédente. Le short V4 a son propre quota journalier. Les alertes locales dépendent de la page ouverte. Elles sont facultatives et limitées à une préalerte par jour et une détection par heure.</p>
 <p>La bougie suivante doit confirmer le retest ou la rupture. Une détection V4 peut aussi apparaître sans préalerte. La simulation 12 h nécessite une détection V4 et au moins un appui du volume ou de la direction 4 h. Le Stoch RSI est indicatif. Une alerte ne vaut jamais consigne d’achat ou de vente.</p></details>
 <details><summary>Objectifs, risque et résultats historiques</summary>
-<p>Le stop simulé retient la plus grande distance entre l’invalidation V4 et un ATR horaire. TP1 et TP2 sont deux sorties alternatives pour 1,5 et 2,5 fois le risque net estimé. Ces objectifs théoriques peuvent dépasser des obstacles de prix. Le calcul se met à jour avec les cotations tant que le signal est valide. Il ne suit aucune position ouverte.</p>
+<p>Le stop simulé retient la plus grande distance entre l’invalidation V4 et un ATR horaire. J30 utilise TP2 à 2,5 fois le risque estimé après frais et glissement, hors financement. TP1 à 1,5 fois le risque appartient au test historique. Ces objectifs théoriques peuvent dépasser des obstacles de prix. Le calcul se met à jour avec les cotations tant que le signal est valide. Il ne suit aucune position ouverte.</p>
 <p>Du 22 octobre au 19 décembre 2026, 17 gains nets sur 44 simulations au TP1 ou à la sortie après 12 h maximum, soit −14,36 USDC cumulés pour 5 USDC de risque visé à chaque fois. Rejeu aux clôtures 15 min, sans carnet historique, financement, liquidation ni filtre d’actualités. Résultat exploratoire négatif. Aucune probabilité individuelle validée.</p>
 <p>Levier entier minimal pour la taille arrondie au cent-millième de BTC inférieur et 95 % de marge utilisable. Aucune proposition si le budget dépasse 2 % de la marge ou si la liquidation est trop proche. Frais 0,045 % et glissement 0,02 % par côté. Maintenance indicative 1,25 %. La perte réelle peut dépasser le budget. Le comparateur utilise la totalité de la marge.</p></details>
 </section>
@@ -207,19 +228,19 @@ function graph(){
  svg.onpointerleave=()=>readPoint(71)
 }
 function sizePlan(s,m,r,l,atr){
- if(![m,r,l,atr].every(Number.isFinite)||m<10||m>100000||r<.1||!Number.isInteger(l)||l<1||l>40||atr<=0)return 'Vérifie les montants et le levier entier de 1 à 40.';
- const sign=s.side==='LONG'?1:-1,p=s.price,entry=p*(1+sign*.0002);
+ if(![m,r,l,atr].every(Number.isFinite)||m<100||m>500||r<.1||r>25||!Number.isInteger(l)||l<1||l>40||atr<=0)return 'Marge de 100 à 500, risque de 0,1 à 25 et comparaison entière de 1 à 40.';
+ const sign=s.side==='LONG'?1:-1,entry=s.price*(1+sign*.0002),tp=s.levels[1];
  const net=x=>{const out=x*(1-sign*.0002);return sign*(out-entry)-.00045*(entry+out)};
- const loss=-net(s.stop),gain=net(s.levels[0]);
- if(!(loss>0))return 'Stop incohérent';
- const q=Math.floor(r/loss*1e5)/1e5,nom=q*entry,min=Math.max(1,Math.ceil(nom/(.95*m)));
+ const loss=-net(s.stop),gain=net(tp);
+ if(!(loss>0&&gain>=2*loss&&sign*(entry-s.stop)>0))return 'À l’écart · stop ou objectif incompatible';
+ const q=Math.floor(Math.min(r/loss,10*m/entry)*1e5)/1e5,nom=q*entry;
+ const lev=[5,6,7,8,9,10].find(x=>nom/x>=100&&nom/x<=m&&q*loss<nom/x*.5);
+ if(!lev)return 'À l’écart · aucune taille compatible avec ×5 à ×10';
  const liq=x=>entry*(1-sign/x)/(1-sign*.0125);
- const danger=x=>sign*(s.stop-liq(x))<atr;
- const why=r>m*.02?'Budget supérieur à 2 %':gain/loss<1.499999?'Ratio net insuffisant':nom<10?'Taille trop faible':min>40?'Taille excessive':danger(min)?'Liquidation trop proche':'';
- const cards=metric('Entrée simulée',usd(p))+metric('Stop loss',usd(s.stop),'down',why?'':'−'+num(loss*q,2)+' USDC')+s.levels.map((v,i)=>metric('TP'+(i+1)+' · '+num(net(v)/loss,1)+' R',usd(v),'up',why?'':'+'+num(q*net(v),2)+' USDC')).join('');
- return '<div class="metrics">'+cards+'</div>'+(why?'<b class="gold">À l’écart · '+why+'</b>':'<div class="metrics">'+metric('Levier minimal','×'+min,'blue','Marge isolée')+metric('Quantité',num(q,5)+' BTC')+metric('Marge utilisée',num(nom/min,2)+' USDC')+metric('Liquidation ≈',usd(liq(min)))+'</div>')+
- '<small>Comparaison pleine marge ×'+l+' · exposition '+usd(m*l)+' · perte au SL ≈ '+num(m*l*loss/entry,2)+' USDC · liquidation ≈ '+usd(liq(l))+'</small>'+
- (sign*(s.stop-liq(l))<=0?'<p class="down">Liquidation possible avant le stop à ce levier.</p>':danger(l)?'<p class="gold">Liquidation proche du stop.</p>':'')
+ const cards=metric('Entrée estimée',usd(entry))+metric('Stop loss',usd(s.stop),'down','−'+num(loss*q,2)+' USDC')+metric('Objectif TP2',usd(tp),'up','+'+num(q*gain,2)+' USDC');
+ return '<div class="metrics">'+cards+metric('Levier simulé','×'+lev,'blue','Marge isolée')+metric('Quantité',num(q,5)+' BTC')+metric('Marge utilisée',num(nom/lev,2)+' USDC')+'</div>'+
+ '<small>Hors financement · liquidation estimée à '+usd(liq(lev))+' · à ×'+l+' la même position mobilise '+num(nom/l,2)+' USDC de marge.</small>'+
+ (sign*(s.stop-liq(l))<=0?'<p class="down">Liquidation possible avant le stop à ce levier comparé.</p>':sign*(s.stop-liq(l))<atr?'<p class="gold">Liquidation proche du stop à ce levier comparé.</p>':'')
 }
 function metric(label,v,c='',sub=''){return '<div class="box"><small>'+label+'</small><b class="'+c+'">'+v+'</b><small>'+sub+'</small></div>'}
 let filter='all';
@@ -238,6 +259,8 @@ function newsList(){
  return items.sort((a,b)=>Number(b.flag)-Number(a.flag)||b.ts-a.ts)
 }
 function plans(){
+ const paid=snap?.news?.paid;
+ el('fund30').textContent=paid&&Number.isFinite(paid.rate)&&Date.now()-paid.at<4500000?'Dernier financement BTC publié · '+clock(paid.at,true)+' Paris · '+num(paid.rate*100,5)+' % · '+(paid.rate>0?'les longs paient':paid.rate<0?'les shorts paient':'neutre'):'Financement horaire non vérifié';
  const d=snap,b=d.desk.band,range=a=>a.map(usd).join(' – '),pp=d.desk.plans;
  const index=d.sides.findIndex(x=>x.active),active=index>=0,early=pp.find(x=>x.early),p=active?pp[index]:early;
  const news=newsList(),flags=news.filter(x=>x.flag),feeds=Object.values(d.news?.feeds||{}),live=feeds.filter(Array.isArray).length;
@@ -245,9 +268,9 @@ function plans(){
  const h=active?(p.eligible?'Simulation '+p.side+' · 12 h max':'À l’écart · filtre non validé'):early?'Préalerte '+p.side+' · attendre':'Attendre une configuration';
  const wait=early?early.label+' · pivot '+usd(early.trigger)+' · prochaine clôture '+clock(d.closes['15m']+900000)+' Paris':'Aucune entrée confirmée. Surveille la réaction du prix aux zones ci-dessous.';
  el('lead').innerHTML='<div class="row"><span class="eyebrow blue">BTC perp · simulation uniquement</span><small>'+clock(d.checked*1000,true)+' Paris</small></div><h2>'+h+'</h2>'+
- (active&&p.eligible?'<small>Plan expérimental déficitaire sur le test · cours et niveaux mobiles</small>'+sizePlan({...d.sides[index],levels:p.targets,stop:p.stop},+el('margin').value,+el('risk').value,+el('lev').value,d.stats['15m'].atr):
+ (active&&p.eligible?'<small>Simulation E · cours et niveaux mobiles · aucune exécution</small>'+sizePlan({...d.sides[index],levels:p.targets,stop:p.stop},+el('margin').value,+el('risk').value,+el('lev').value,d.stats['15m'].atr):
  '<p>'+(active?'Signal V4 sans soutien suffisant du volume ou de la tendance 4 h.':wait)+'</p><div class="metrics">'+metric('Entrée','Attendre')+metric('Levier','Aucun')+metric('TP / SL','Non fixés')+'</div>')+
- '<div class="row line"><span class="gold">'+context+'</span><button id="review">Détail macro ↗</button></div><small>Rejeu 12 h · 17 gains nets / 44 · −14,36 USDC · Probabilité de réussite inconnue</small>';
+ '<div class="row line"><span class="gold">'+context+'</span><button id="review">Détail macro ↗</button></div><small>Simulation indicative · rentabilité non démontrée</small>';
  macroBox(el('lead'));
  if(flags.length){
  const summary=document.createElement('p');summary.textContent=flags[0].name+' · '+flags[0].title;summary.className='hint';el('lead').append(summary)
