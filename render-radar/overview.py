@@ -1,5 +1,7 @@
 """Read-only landing page. No changes to signal generation or notifications."""
-HTML = r"""
+import btc_chart
+
+HTML = btc_chart.HTML + r"""
 <style>
 body{background:#080f16}main,header,footer{max-width:930px}
 #overview{background:linear-gradient(125deg,#142734,#101b26 68%);padding:clamp(16px,3vw,30px);border:1px solid #2b4353;border-radius:20px;margin:0}
@@ -86,6 +88,7 @@ function overview(d){
  el('odds').textContent=ref&&n<10?'Historique insuffisant · '+n+' cas':num(100*w/n)+' % de trades gagnants · '+w+'/'+n+(ref?' sur ce scénario':' tous scénarios E');
  el('sample').textContent='Cible atteinte '+t+' fois sur '+n+' en simulation historique. Probabilité du prochain trade inconnue. Rentabilité non démontrée.';
  const last=saved(d.history)[0];
+ btcView(d);
  el('lastSeen').textContent='Clôture 15 min à '+clock(d.closes['15m'])+' · '+(last?'Dernière détection '+last.side+' le '+clock(last.at*1000,true):'Aucune détection enregistrée')+(d.observation?.missing?' · '+d.observation.missing+' relevés manqués':'')+' · Aucun ordre réel';
 }
 function deepLink(){
@@ -95,3 +98,5 @@ function deepLink(){
 deepLink();window.addEventListener('hashchange',deepLink);
 el('plan').addEventListener?.('input',()=>{if(snap&&snap.desk&&currentBars(snap))overview(snap)});
 """
+
+JS += btc_chart.JS

@@ -115,7 +115,9 @@ def panel(bars,stats,sides,price,ask,cache,indicator):
             seq=[]
             for j in range(len(rows)-71,len(rows)+1):
                 x=indicator(rows[:j])
-                seq.append([rows[j-1]['T']+1,x['k'],x['d'],rows[j-1]['c']])
+                b=rows[j-1]
+                seq.append([b['T']+1,x['k'],x['d'],b['c'],b.get('o'),b['h'],b['l'],
+                            b['v'],x['rsi'],x['ema20'],x['ema50']])
             cache[tf]=(end,seq)
         series[tf]=cache[tf][1]
     m=bars['15m']
