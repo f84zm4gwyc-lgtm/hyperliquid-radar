@@ -1,6 +1,7 @@
 """BTC monitoring only. No account or order endpoints."""
 import asyncio
 import desk
+import position
 import focus
 import logging
 import json
@@ -178,6 +179,7 @@ async def watch(app):
     db.execute("CREATE TABLE IF NOT EXISTS short_sent(day TEXT PRIMARY KEY)")
     db.commit()
     charts = {}
+    monitor = position.Monitor()
     blocked = {}
     journal = Journal(db)
     app["journal"] = journal
@@ -232,7 +234,7 @@ async def watch(app):
                     raise ValueError("slow cycle")
                 recent = bars["15m"][-24:]
                 data.update(time=datetime.now(PARIS).isoformat(timespec="seconds"),ok=True,
-                            price=price,ask=ask,stats=stats,sides=sides,history=list(history),
+                            price=price,ask=ask,mark=engine.mark["BTC"]["mark"],stats=stats,sides=sides,history=list(history),
                             prices=[b["c"] for b in bars["15m"][-97:]],
                             support=min(b["l"] for b in recent),resistance=max(b["h"] for b in recent),
                             closes={tf:b[-1]["T"]+1 for tf,b in bars.items()},signal=s)
@@ -268,6 +270,14 @@ async def watch(app):
                     data["desk"]=desk.panel(bars,stats,sides,price,ask,charts,indicators)
                 except Exception:
                     LOG.exception("Optional analysis unavailable")
+            if data.get("ok"):
+                try:
+                    monitor.observe(data,bars)
+                    await monitor.coverage(journal.remote)
+                    import lab_live
+                    monitor.flow(lab_live.PUBLIC.get("flow"))
+                except Exception:
+                    LOG.exception("Observation unavailable")
             if data.get("desk"):
                 try:
                     await asyncio.wait_for(focus.notify(data,journal,session,hook),6)

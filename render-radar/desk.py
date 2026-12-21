@@ -1,6 +1,7 @@
 """Read-only companion to the V4 monitor. Never alters a detection or posts messages."""
 import asyncio, time, re, logging, json
 import macro_context
+import position
 from urllib.parse import urlsplit
 from email.utils import parsedate_to_datetime
 from xml.etree import ElementTree as ET
@@ -160,8 +161,9 @@ HTML=r"""
 #rawV4{padding:10px 0;color:#a6bbc5}
 @media(max-width:540px){#extras .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#extras .box{padding:10px}#extras #lead{padding:14px}}
 </style>
-<nav id="tabs"><button data-tab="plan" aria-pressed="true">Plan de trade</button><button data-tab="osc">Stoch RSI</button><button data-tab="macro">BTC &amp; macro</button><button data-tab="flow" aria-pressed="false">Liquidité</button><button id="notify">Activer les alertes navigateur</button></nav>
+<nav id="tabs"><button data-tab="plan" aria-pressed="true">Plan de trade</button><button data-tab="position" aria-pressed="false">Ma position</button><button data-tab="osc">Stoch RSI</button><button data-tab="macro">BTC &amp; macro</button><button data-tab="flow" aria-pressed="false">Liquidité</button><button id="notify">Activer les alertes navigateur</button></nav>
 <div id="flash" role="status" class="gold"></div>
+"""+position.HTML+r"""
 <section id="osc" hidden>
 <div class="row"><h2>Stoch RSI <small>14 · 14 · 3 · 3</small></h2><div id="frames">
 <button data-tf="5m">5 min</button> <button data-tf="15m" aria-pressed="true">15 min</button> <button data-tf="1h">1 h</button> <button data-tf="4h">4 h</button></div></div>
@@ -198,7 +200,7 @@ HTML=r"""
 """
 JS=r"""
 let snap,tf='15m',tab='plan',alerts=false;
-const deskEl=id=>el(id), tabNames=['osc','plan','macro','flow'];
+const deskEl=id=>el(id), tabNames=['osc','plan','macro','flow','position'];
 function choose(id,key,val){
  for(const b of el(id).querySelectorAll('button[data-'+key+']'))b.setAttribute('aria-pressed',String(b.dataset[key]===val))
 }
@@ -345,11 +347,12 @@ function liquid(){
   target.textContent='En attente d’une clôture 15 min vérifiée.';return
  }
  const pct=(v,n=1)=>Number.isFinite(v)?num(v*100,n)+' %':'—';
- const up=f.delta>0&&f.hourly<0&&f.buy>.52&&snap.price>=f.high*.998;
- const down=f.delta>0&&f.hourly>0&&f.buy<.48&&snap.price<=f.low*1.002;
+ const complete=[f.delta,f.buy,f.hourly].every(Number.isFinite);
+ const up=complete&&f.delta>0&&f.hourly<0&&f.buy>.52&&snap.price>=f.high*.998;
+ const down=complete&&f.delta>0&&f.hourly>0&&f.buy<.48&&snap.price<=f.low*1.002;
  const bias=up?'Risque de rachat forcé des shorts':down?'Risque de liquidation des longs':!Number.isFinite(f.buy)||!Number.isFinite(f.delta)||!Number.isFinite(f.hourly)?'Données partielles · risque non évalué':'Pas de convergence des critères de squeeze';
  target.innerHTML='<div class="row"><h2>Pression sur le BTC</h2><small>Hyperliquid · '+clock(f.asof,true)+' Paris</small></div>'+
- '<div class="metrics">'+metric('Achats agressifs',pct(f.buy),'up','15 min')+metric('Ventes agressives',pct(1-f.buy),'down','15 min')+
+ '<div class="metrics">'+metric('Achats agressifs',pct(f.buy),'up','15 min')+metric('Ventes agressives',pct(Number.isFinite(f.buy)?1-f.buy:null),'down','15 min')+
  metric('Open interest',num(f.oi,1),'blue','BTC · 1 h '+pct(f.delta,2))+metric('Funding horaire',pct(f.hourly,5),'gold','À la clôture')+'</div>'+
  '<p class="gold">'+bias+'</p><small>OI en hausse, financement opposé au flux dominant (> 52 %) et prix proche d’un extrême des 6 h précédentes. Indication expérimentale.</small>'+
  '<div class="metrics">'+metric('Haut 6 h',usd(f.high),'blue',f.sweep_high?'Balayé puis rejeté':'')+metric('Bas 6 h',usd(f.low),'blue',f.sweep_low?'Balayé puis repris':'')+'</div>'+
@@ -357,12 +360,13 @@ function liquid(){
  [20,40].map(l=>'<div class="row line"><b>×'+l+'</b><span class="up">Long · '+usd(f.anchor*(1-1/l)/.9875)+'</span><span class="down">Short · '+usd(f.anchor*(1+1/l)/1.0125)+'</span></div>').join('')+
  '<small>Simulation en marge isolée, maintenance supposée de 1,25 %, hors frais et funding. Seuils au prix de marque. Répartition réelle des positions inconnue. Un tiret indique une donnée indisponible.</small>'
 }
+"""+position.JS+r"""
 function paint(){
  if(!snap||!snap.desk)return;
- if(tab==='plan')plans();else if(tab==='osc')graph();else if(tab==='flow')liquid();else {agendaView();headlines()}
+ if(tab==='position')positionView();else if(tab==='plan')plans();else if(tab==='osc')graph();else if(tab==='flow')liquid();else {agendaView();headlines()}
 }
 function showDesk(d){
- snap=d;el('extras').hidden=!d.desk;if(!d.desk)return;
+ snap=d;observation(d);el('extras').hidden=!d.desk;if(!d.desk)return;
  paint();
  const s=d.sides.find(x=>x.active),preview=d.desk.plans.find(x=>x.early),x=s||preview;
  const label=s?'Détection V4':'Préalerte · attendre';
@@ -380,9 +384,17 @@ function showDesk(d){
 el('tabs').onclick=e=>{const t=e.target.dataset.tab;if(!tabNames.includes(t))return;tab=t;window.history.replaceState(null,'','#'+t);el('flash').textContent='';choose('tabs','tab',t);for(const x of tabNames)el(x).hidden=x!==t;paint()};
 el('frames').onclick=e=>{if(e.target.dataset.tf){tf=e.target.dataset.tf;choose('frames','tf',tf);graph()}};
 el('plan').oninput=plans;
-window.addEventListener('hashchange',()=>{if(location.hash==='#plan')el('tabs').querySelector('[data-tab="plan"]').click()});
+window.addEventListener('hashchange',()=>{openTab()});
 el('notify').onclick=async()=>{
  try{alerts=!alerts&&await Notification.requestPermission()==='granted';el('notify').textContent=alerts?'Désactiver les alertes navigateur':'Alertes navigateur désactivées';if(alerts&&snap&&Date.now()/1000-snap.checked<60)showDesk(snap)}
  catch{el('notify').textContent='Notifications indisponibles'}
 }
+"""
+
+JS += r"""
+function openTab(){
+ const choice=window.location?.hash.slice(1);
+ if(tabNames.includes(choice))el('tabs').querySelector('[data-tab="'+choice+'"]').click();
+}
+openTab();
 """
