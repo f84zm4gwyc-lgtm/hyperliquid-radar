@@ -180,15 +180,19 @@ async def watch(app):
     db.commit()
     charts = {}
     monitor = position.Monitor()
-    blocked = {}
-    journal = Journal(db)
-    app["journal"] = journal
+    blocked = app.get("reader_state",{}).setdefault("blocked",{})
+    state = app.get("reader_state",{})
+    journal = app.get("journal")
+    if journal is None:
+        journal = Journal(db)
+        app["journal"] = journal
     history = json.loads(journal.get("history") or "[]")
 
 
     async with ClientSession(timeout=ClientTimeout(total=5)) as session:
         while True:
             start = time.monotonic()
+            state["beat"] = start
             data = dict(time=datetime.now(PARIS).isoformat(timespec="seconds"),
                         slack=bool(hook), ok=False, checked=time.time())
             try:
@@ -273,7 +277,7 @@ async def watch(app):
             if data.get("ok"):
                 try:
                     monitor.observe(data,bars)
-                    await monitor.coverage(journal.remote)
+                    await monitor.coverage(journal.remote,bars["15m"])
                     import lab_live
                     monitor.flow(lab_live.PUBLIC.get("flow"))
                 except Exception:

@@ -34,7 +34,7 @@ class Monitor:
         self.flow_at = None
         self.saved_at = None
 
-    async def coverage(self, remote):
+    async def coverage(self, remote, rows=None):
         """One short-lived marker per quarter, independent of all alert keys."""
         if remote is None or self.record is None or self.saved_at == self.previous:
             return
@@ -54,6 +54,10 @@ class Monitor:
             self.record.update(span=len(values), missing=values.count(None),
                                late=sum(float(v)>120 for v in values if v is not None),
                                first=float(values[0]))
+            if rows and self.record['missing']:
+                from recovery import store_history
+                missing=[at-i*Q for i,v in enumerate(values) if v is None]
+                self.record['history']=await asyncio.wait_for(store_history(remote,rows,missing),1)
             self.saved_at = at
             LOG.info("RADAR COVERAGE %s", json.dumps(self.record))
         except Exception as exc:
@@ -126,9 +130,10 @@ function observation(d){
  const x=d.observation, box=el('observation');
  if(!x){box.textContent='État des clôtures indisponible';return}
  const prior=x.first!=null&&x.first<x.lag;
- const mode=x.lag<0?'Horloge à vérifier':x.lag>120?'Première lecture tardive':'Lecture sous 2 min';
- box.textContent='15 min · '+clock(x.at)+' Paris · '+mode+' (+'+num(x.lag)+' s) · '+
- (x.span?'Sur '+x.span+' clôture(s) · '+x.missing+' absente(s) · '+x.late+' tardive(s)'+(prior?' · déjà lue avant reprise':''):
+ const lag=x.first??x.lag;
+ const mode=lag<0?'Horloge à vérifier':lag>120?'Première lecture tardive':'Lecture sous 2 min';
+ box.textContent='15 min · '+clock(x.at)+' Paris · '+mode+' (+'+num(lag)+' s) · '+
+ (x.span?'Sur '+x.span+' clôture(s) · '+x.missing+' sans direct'+(x.history?' ('+x.history+' reconstituée(s), prix seuls)':'')+' · '+x.late+' tardive(s)'+(prior?' · déjà lue avant reprise':''):
  x.gap===null?'Démarrage, continuité inconnue':x.gap?x.gap+' clôture(s) manquée(s)':'Clôtures consécutives')+
  ' · Étude : '+x.regime+(x.trap?' · Fausse cassure à la '+x.trap+' du niveau '+usd(x.trap==='hausse'?x.high:x.low):'');
 }
