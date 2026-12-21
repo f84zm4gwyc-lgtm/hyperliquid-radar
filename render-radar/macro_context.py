@@ -97,6 +97,30 @@ async def fetch(session,link):
             if len(buf)>2500000:raise ValueError('size')
         return bytes(buf)
 
+ICS = BLS + 'news_release/bls.ics'
+
+
+def ical(raw):
+    text = re.sub(r'\r?\n[ \t]', '', raw.decode('utf-8-sig')).replace('\r','')
+    if 'END:VCALENDAR' not in text:
+        raise ValueError('incomplete calendar')
+    result = []
+    for block in re.findall(r'BEGIN:VEVENT\n(.*?)END:VEVENT', text, re.S):
+        if re.search(r'^STATUS:(CANCELLED|TENTATIVE)', block, re.M | re.I):
+            continue
+        name = re.search(r'^SUMMARY(?:;[^:\n]*)?:(.+)$', block, re.M)
+        date = re.search(r'^DTSTART(?:;TZID="?(America/New_York|US/Eastern|Eastern Standard Time)"?)?:(\d{8}T\d{6})(Z?)$', block, re.M)
+        if not name or not date or (date[1] and date[3]):
+            continue
+        when = datetime.strptime(date[2], '%Y%m%dT%H%M%S').replace(tzinfo=ZoneInfo('UTC') if date[3] else NY)
+        for key, pattern in KEYS['BLS'].items():
+            if re.match(pattern+r'\b', name[1].strip(), re.I):
+                result.append(event('BLS',key,when,ICS))
+    if not result:
+        raise ValueError('no recognized events')
+    return result
+
+
 async def update():
     base=datetime.now(NY).replace(day=1,hour=0,minute=0,second=0,microsecond=0)
     nxt=(base+timedelta(days=32)).replace(day=1)
@@ -114,6 +138,18 @@ async def update():
                 CACHE[key]=(at,data,False)
                 LOG.info('MACRO source %s %s %s',src,d.strftime('%Y-%m'),str(exc)[:50])
         await asyncio.gather(*(one(*j) for j in jobs))
+        failed = {(d.year,d.month) for src,d,link in jobs if src=='BLS' and not CACHE[src,link][2]}
+        if failed:
+            try:
+                items = ical(await fetch(session, ICS))
+                for src,d,link in jobs:
+                    if src!='BLS' or (d.year,d.month) not in failed:continue
+                    rows = [e for e in items if datetime.fromtimestamp(e['at'],NY).strftime('%Y%m')==d.strftime('%Y%m')]
+                    if rows:
+                        CACHE[src,link]=(int(time.time()),rows,True)
+                        LOG.info('MACRO BLS iCal %s events=%d',d.strftime('%Y-%m'),len(rows))
+            except Exception as exc:
+                LOG.info('MACRO BLS iCal unavailable %s',type(exc).__name__)
     for k in set(CACHE)-{(s,l) for s,d,l in jobs}:del CACHE[k]
 
 def summary(now):
@@ -139,6 +175,9 @@ def summary(now):
     near=[e for e in ordered if -1800<=e['at']-now<=3600]
     horizon=[e for e in ordered if 3600<e['at']-now<=43200]
     missing=sorted({'Fed','BLS','BEA'}-set(sources))
+    for (src,link),(at,items,ok) in CACHE.items():
+        if src in ('Fed','BLS','BEA') and (not ok or not 0<=now-at<3600) and src not in missing:
+            missing.append(src)
     state='proche' if near else 'horizon' if horizon else 'partiel' if missing or any(e['quality']!='live' for e in ordered) else 'suivi'
     return dict(state=state,events=ordered[:16],sources=sources,missing=missing,rates=yields,checked=int(now))
 
