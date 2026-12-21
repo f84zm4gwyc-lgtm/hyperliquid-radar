@@ -327,7 +327,7 @@ function agendaView(){
   const line=mnode(root,'div','','line row');
   mnode(line,'b',e.name,Math.abs(e.at-m.checked)<=3600?'gold':'');
   mnode(line,'span',mtime(e.at));
-  const link=mnode(line,'a',e.source+' · '+(e.quality==='live'?'synchronisé':e.quality==='cache'?'en cache':'date à reconfirmer')+' ↗');
+  const link=mnode(line,'a',e.source+' · '+(e.quality==='live'?'synchronisé':e.quality==='cache'?'en cache du '+mtime(e.observed):e.source==='BLS'?'repère du 21/12/2026, à reconfirmer':'date à reconfirmer')+' ↗');
   link.href=e.url;link.target='_blank';link.rel='noopener noreferrer';
  }
  if(!m.events.length)mnode(root,'p','Aucun rendez-vous vérifiable. Consulter les calendriers officiels.');
@@ -335,10 +335,13 @@ function agendaView(){
  mnode(root,'h2','Taux américains');
  const y=m.rates;
  if(y){
+  mnode(root,'small','Source · '+(y.provider||'FRED'));
   const grid=mnode(root,'div','','metrics');
   y.values.forEach((v,i)=>{const card=mnode(grid,'div','','box');mnode(card,'small',(i?'10 ans':'2 ans')+' · '+y.date);mnode(card,'b',v.toFixed(2).replace('.',',')+' %');mnode(card,'small',(y.bp[i]>0?'+':'')+y.bp[i]+' points de base depuis le '+y.prev)});
  }else mnode(root,'p','Taux récents indisponibles. Aucune valeur estimée.');
- for(const series of ['DGS2','DGS10']){const a=mnode(root,'a','FRED · '+series+' ↗　');a.href='https://fred.stlouisfed.org/series/'+series;a.target='_blank';a.rel='noopener noreferrer'}
+ if(y?.provider==='U.S. Treasury'){
+  const link=mnode(root,'a','Trésor américain · courbe des taux ↗');link.href='https://home.treasury.gov/resource-center/data-chart-center/interest-rates';link.target='_blank';link.rel='noopener noreferrer';
+ }else for(const series of ['DGS2','DGS10']){const a=mnode(root,'a','FRED · '+series+' ↗　');a.href='https://fred.stlouisfed.org/series/'+series;a.target='_blank';a.rel='noopener noreferrer'}
  mnode(root,'p','Données quotidiennes. Les taux éclairent le contexte, sans prédire la réaction du BTC. Les attentes du marché ne sont pas mesurées.','hint')
 }
 function liquid(){

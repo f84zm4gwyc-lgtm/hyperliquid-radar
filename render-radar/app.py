@@ -21,6 +21,7 @@ from time import sleep
 
 from aiohttp import web
 import short_watch
+from recovery import supervise
 import macro_context
 import desk
 import paper48
@@ -299,7 +300,9 @@ async def consume_ws(engine):
                     await ws.send(json.dumps({'method':'subscribe','subscription':subscription}))
             p=asyncio.create_task(ping_loop(ws))
             try:
-                async for msg in ws:
+                while True:
+                    # Protocol pongs alone do not prove market data is still flowing.
+                    msg = await asyncio.wait_for(ws.recv(), timeout=90)
                     engine.last_ws_at=time.time()
                     try:engine.process_message(json.loads(msg))
                     except (ValueError,TypeError) as ex:
@@ -324,10 +327,13 @@ async def history_loop(engine):
 async def start_app(app):
     engine=MarketEngine();engine.open_db();app['engine']=engine
     app['short_state']={}
-    app['macro_tasks']=[asyncio.create_task(macro_context.monitor()),asyncio.create_task(desk.poll(app))]
-    app['short_task']=asyncio.create_task(short_watch.watch(app))
+    app['macro_tasks']=[asyncio.create_task(supervise('agenda',macro_context.monitor)),
+                        asyncio.create_task(supervise('news',lambda: desk.poll(app)))]
+    app['reader_state']={'beat':0.0}
+    app['short_task']=asyncio.create_task(supervise('BTC', lambda: short_watch.watch(app),
+        heartbeat=lambda: app['reader_state']['beat']))
     app['history_task']=asyncio.create_task(history_loop(engine))
-    app['ws_task']=asyncio.create_task(consume_ws(engine))
+    app['ws_task']=asyncio.create_task(supervise('WS',lambda: consume_ws(engine)))
     app['paper48_task']=asyncio.create_task(paper48.run())
     import lab_live
     app['lab_task']=asyncio.create_task(lab_live.run(engine))
