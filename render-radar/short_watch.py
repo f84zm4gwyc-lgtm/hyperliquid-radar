@@ -299,6 +299,7 @@ async def status(request):
     return web.json_response(data,headers={"Cache-Control":"no-store"})
 
 async def live(request):
+    import overview
     return web.Response(content_type="text/html",headers={"Cache-Control":"no-store"},text=r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Radar BTC · Hyperliquid</title>
 <style>
@@ -312,6 +313,7 @@ article.active{border-color:currentColor}article.active .tag{background:currentC
 </style>
 <header><b><span class="up">◉</span> RADAR BTC · V4.2  <small> / Hyperliquid</small></b><span id="state"></span></header>
 <main><div id="warn">Synchronisation des bougies…</div><div id="body" hidden>
+"""+overview.HTML+r"""
 <section style="border-color:#8e6636;padding:12px 18px"><b style="color:#ffcb83">Simulation uniquement · Résultats historiques négatifs</b>
 <details><summary>Test du 22 octobre au 19 décembre 2026 · Voir les hypothèses</summary>
 Premier short quotidien admissible, 6 gains nets sur 28 et −526,75 USDC cumulés. Longs et shorts sans chevauchement, 14 gains nets sur 60 et −930,51 USDC. Simulations distinctes. Sur 28 shorts, 13 ont atteint le premier pivot sans couvrir les coûts estimés. Aucune des cinq variantes testées n’a dégagé de bénéfice sur les deux périodes (octobre–novembre et décembre). Exposition fixe de 10 000 USDC renouvelée, sans limite de capital. Entrée à l’ouverture suivante, premier pivot, invalidation prioritaire, sortie après 4 h maximum. Frais 0,045 % et glissement 0,02 % par côté. Hors financement et liquidations. Clôture 5 min représentée par la clôture 15 min à la même échéance. Carnet historique non disponible.</details></section>
@@ -322,7 +324,7 @@ Premier short quotidien admissible, 6 gains nets sur 28 et −526,75 USDC cumul�
 <div class="scroll"><table><thead><tr><th>Unité</th><th>Tendance</th><th>EMA 20</th><th>EMA 50</th><th>RSI 14</th><th>Vol. relatif</th><th>ATR 14</th><th>MACD hist.</th><th>Stoch K / D</th></tr></thead><tbody id="matrix"></tbody></table></div>
 <details><summary>Comment lire le radar ?</summary>La tendance compare la clôture aux EMA 20 et 50. Le volume est comparé aux 20 bougies précédentes. L’ATR de Wilder mesure la volatilité en dollars. Le MACD utilise 12/26/9 et le Stoch RSI 14/14/3/3. Les extrêmes de RSI ne déclenchent aucune alerte à eux seuls. Une confirmation demande un rejet suivi d’une rupture ou une cassure suivie d’un retour sur le niveau, puis un contexte 1 h favorable et un contrôle 5 min. Les pivots indiqués sont des zones à surveiller. Le filtre de distance utilise la moyenne simple des 14 dernières amplitudes vraies. Les scénarios trop éloignés pour une marge isolée ×20 sont écartés.</details></section>
 <section><div class="row"><h2>Dernières détections</h2><small>Archives · 12 dernières · sauvegarde navigateur</small></div><div id="history" class="hint"></div></section>
-</div></main><footer class="row"><span id="stamp"></span><span>Lecture seule · Aucun ordre automatique · Contrôle toutes les 30 s</span></footer>
+</details></div></main><footer class="row"><span id="stamp"></span><span>Lecture seule · Aucun ordre automatique · Contrôle toutes les 30 s</span></footer>
 <script>
 const el=id=>document.getElementById(id), num=(x,n=0)=>Number.isFinite(x)?x.toLocaleString('fr-FR',{minimumFractionDigits:n,maximumFractionDigits:n}):'—', usd=x=>num(x)+' $';
 const clock=(t,date=false)=>new Date(t).toLocaleString('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit',...(date?{day:'2-digit',month:'2-digit',second:'2-digit'}:{})});
@@ -351,14 +353,14 @@ el('state').textContent='● Suivi actif · '+clock(d.checked*1000,true)+' Paris
 el('stamp').style.color=d.failure||d.error||d.storage==='indisponible'?'#ff8997':'';
 el('body').hidden=false;el('warn').hidden=true
 }
-"""+desk.JS+r"""
+"""+desk.JS+overview.JS+r"""
 let checked=0,busy=false;
 function offline(){document.title='Hors ligne | Radar BTC';el('body').hidden=true;el('warn').hidden=false;el('warn').textContent='Données indisponibles ou périmées. Signaux masqués jusqu’au prochain contrôle.';el('state').textContent='Suivi interrompu';el('stamp').textContent=''}
 async function refresh(){
 if(busy)return;busy=true;
-try{const r=await fetch('/btc-short.json',{cache:'no-store',signal:AbortSignal.timeout(14000)}),d=await r.json();if(!r.ok||!d.ok||!Number.isFinite(d.checked)||Math.abs(Date.now()/1000-d.checked)>65)throw Error();checked=d.checked;draw(d);try{showDesk(d)}catch{el("extras").hidden=true}}
+try{const r=await fetch('/btc-short.json',{cache:'no-store',signal:AbortSignal.timeout(14000)}),d=await r.json();if(!r.ok||!d.ok||!Number.isFinite(d.checked)||Math.abs(Date.now()/1000-d.checked)>65)throw Error();checked=d.checked;draw(d);overview(d);try{showDesk(d)}catch{el("extras").hidden=true}}
 catch{offline()}finally{busy=false}}
-function check(){if(checked&&Math.abs(Date.now()/1000-checked)>65)offline()}
+function check(){if(checked&&(Math.abs(Date.now()/1000-checked)>65||!currentBars(snap||{})))offline()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){check();refresh()}});setInterval(check,3000);refresh();setInterval(refresh,30000)
 </script></html>
 """)
