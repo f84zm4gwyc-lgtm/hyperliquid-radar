@@ -27,10 +27,11 @@ for(const width of [310,840]){
  d.desk.swing.review={start:at-63*28800000,end:at,trades:[],net:0,dd:0,blocked:false};
  const go=lag=>vm.runInContext('Date.now=()=>'+(at+lag)+';swingView(d)',ctx);
  for(const side of ['LONG','SHORT']){
+ d.watch8={position:{side,at,opened:at+15000,entry:50200,initial:49650,stop:49650,qty:0.04,risk:24,deadline:at+21*28800000}};
  d.desk.swing.side=side;d.desk.swing.distance=550;go(18000);
  assert.match(get('swingTitle').textContent,new RegExp(side));
  assert.match(get('swingPlan').innerHTML,/Stop initial/);assert.doesNotMatch(get('swingPlan').innerHTML,/NaN|undefined/);
- go(121000);assert.equal(get('swingTitle').textContent,'Attendre');assert.equal(get('swingPlan').innerHTML,'')
+ go(121000);assert.match(get('swingTitle').textContent,/suivi simulé/);assert.match(get('swingWhy').textContent,/aucune nouvelle entrée/);d.watch8={}
  }
  d.desk.swing.review.blocked=true;go(18000);assert.equal(get("swingPlan").innerHTML,"");
  d.desk.swing.side=null;go(19000);assert.equal(get('swingTitle').textContent,'Attendre')
