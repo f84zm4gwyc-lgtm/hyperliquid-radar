@@ -22,14 +22,14 @@ HTML = r"""
 <nav id="btcNav" aria-label="Vue BTC"><button id="goHome" aria-pressed="true">Décision</button><button id="goChart" aria-pressed="false">Graphique</button></nav>
 <section id="btcChart" hidden>
  <div class="row"><h2>BTC / USDC <small>· perpétuel</small></h2><b id="btcMark"></b></div>
- <div class="row"><div id="btcFrames" class="tools"><button data-unit="5m">5 min</button><button data-unit="15m" aria-pressed="true">15 min</button><button data-unit="1h">1 h</button><button data-unit="4h">4 h</button></div>
+ <div class="row"><div id="btcFrames" class="tools"><button data-unit="5m">5 min</button><button data-unit="15m" aria-pressed="true">15 min</button><button data-unit="1h">1 h</button><button data-unit="4h">4 h</button><button data-unit="8h">8 h</button></div>
  <div class="tools"><button id="btcPrev" aria-label="Bougies précédentes">←</button><button id="btcMinus" aria-label="Dézoomer">−</button><button id="btcPlus" aria-label="Zoomer">+</button><button id="btcNext" aria-label="Bougies suivantes">→</button><button id="btcReset">Récent</button></div></div>
  <div class="key rule"><label><input id="btcAvg" type="checkbox" checked><span class="sky">EMA 20</span> / <span class="amber">50</span></label>
- <label><input id="btcSR" type="checkbox" checked>Niveaux 6 h</label><label><input id="btcHits" type="checkbox" checked>Signaux</label><label><input id="btcVol" type="checkbox" checked>Volume</label></div>
+ <label><input id="btcSR" type="checkbox" checked>Niveaux</label><label><input id="btcHits" type="checkbox" checked>Signaux</label><label><input id="btcVol" type="checkbox" checked>Volume</label></div>
  <div class="key" id="btcLevels"></div><div class="hint" id="btcNow"></div><div id="btcInfo"></div>
  <svg id="btcBars" role="img" aria-label="Chandeliers, RSI et Stoch RSI synchronisés. Flèches gauche et droite pour lire une clôture." tabindex="0"></svg>
  <div id="btcSignals" class="hint"></div>
- <small class="rule" style="display:block;margin-top:8px">Clôtures en heure de Paris · Survole ou touche une bougie. Glisse pour naviguer. Les niveaux 6 h sont ceux du marché actuel. L et S indiquent les détections simulées enregistrées, sans ordre réel.</small>
+ <small class="rule" style="display:block;margin-top:8px">Clôtures en heure de Paris · Survole ou touche une bougie. Glisse pour naviguer. En 8 h, niveaux des 12 dernières bougies et rejets bruts L/S, sans filtre de portefeuille. Autres vues · niveaux 6 h et détections 15 min.</small>
 </section>
 """
 
@@ -47,7 +47,10 @@ const btcView=(()=>{
  function box(x,y,w,h,c){return '<rect x="'+round(x)+'" y="'+round(y)+'" width="'+round(w)+'" height="'+round(h)+'" fill="'+c+'"/>'}
  function render(){
    if(panel.hidden||!data)return;
-   const all=data.desk.series[unit],W=svg.clientWidth,H=svg.clientHeight;
+   const swing=unit==='8h',x=data.desk.swing;
+   if(swing&&(!x||x.at!==Math.floor(Date.now()/28800000)*28800000))throw Error('8h');
+   const support=swing?x.low:data.support,resistance=swing?x.high:data.resistance;
+   const all=swing?x.series:data.desk.series[unit],W=svg.clientWidth,H=svg.clientHeight;
    if(!W||!H)return;
    const n=Math.min(count,all.length);
    back=Math.min(Math.max(0,back),all.length-n);
@@ -58,12 +61,12 @@ const btcView=(()=>{
    el('btcPrev').disabled=back===all.length-n;el('btcNext').disabled=!back;
    el('btcPlus').disabled=n<=12;el('btcMinus').disabled=n===all.length;
    el('btcMark').textContent=usd(data.mark)+' · référence';
-   el('btcLevels').innerHTML=sr?'<span class="up">Support '+usd(data.support)+'</span><span class="down">Résistance '+usd(data.resistance)+'</span>':'';
+   el('btcLevels').innerHTML=sr?'<span class="up">Support '+usd(support)+'</span><span class="down">Résistance '+usd(resistance)+'</span>':'';
    const active=data.sides?.find(s=>s.active);
-   el('btcNow').textContent=hits?(active?'Détection active · '+active.side+' · '+usd(active.price)+' · Voir Décision':'Aucune détection active'):'';
-   const events=hits?saved(data.history).filter(e=>['LONG','SHORT'].includes(e.side)&&Number.isFinite(e.price)&&e.at*1000>first-ms&&e.at*1000<=last):[];
+   el('btcNow').textContent=hits&&swing?'Rejets 8 h · historique simulé':hits?(active?'Détection 15 min · '+active.side+' · '+usd(active.price)+' · Voir Alertes 15 min':'Aucune détection active'):'';
+   const events=hits&&swing?v.filter(r=>r[11]).map(r=>({side:r[11],price:r[3],at:r[0]/1000})).reverse():hits?saved(data.history).filter(e=>['LONG','SHORT'].includes(e.side)&&Number.isFinite(e.price)&&e.at*1000>first-ms&&e.at*1000<=last):[];
    const prices=v.flatMap(r=>avg?[r[5],r[6],r[9],r[10]]:[r[5],r[6]]);
-   if(sr)prices.push(data.support,data.resistance);
+   if(sr)prices.push(support,resistance);
    const min=Math.min(...prices),max=Math.max(...prices),pad=Math.max(1,(max-min)*.11);
    const right=W-57,bottom=Math.floor(H*.54),vh=vol?32:0,band=(H-25-bottom-vh)/2;
    step=(right-4)/n;
@@ -98,7 +101,7 @@ const btcView=(()=>{
      if(vol)out+=box(x-bw/2,bottom+vh-3-volume/vmax*26,bw,volume/vmax*26,col+'77')
    });
    if(avg)out+=path(9,Y,sky)+path(10,Y,gold);
-   if(sr)for(const [p,col] of [[data.support,up],[data.resistance,down]])out+=line(0,Y(p),right,Y(p),col,'6 4');
+   if(sr)for(const [p,col] of [[support,up],[resistance,down]])out+=line(0,Y(p),right,Y(p),col,'6 4');
    const lastY=Y(v.at(-1)[3]);
    out+=line(0,lastY,right,lastY,'#c7e4f2','2 3')+box(right,lastY-9,57,18,'#d7eaf4')+label(W-4,lastY+4,num(v.at(-1)[3]),'#08151e','end');
    const ix=e=>Math.max(0,Math.ceil((e.at*1000-first)/ms));
@@ -115,11 +118,11 @@ const btcView=(()=>{
    el('btcInfo').textContent=clock(r[0],true).slice(0,-3)+' · O '+num(r[4])+'   H '+num(r[5])+'   B '+num(r[6])+'   C '+num(r[3])+(vol?' · Vol. '+num(r[7],1)+' BTC':'');
    const here=events.filter(e=>ix(e)===cursor);
    const notices=here.length?here:events.slice(0,1);
-   const pending=hits&&!back?saved(data.history).filter(e=>e.at*1000>last&&['LONG','SHORT'].includes(e.side)):[];
+   const pending=hits&&!swing&&!back?saved(data.history).filter(e=>e.at*1000>last&&['LONG','SHORT'].includes(e.side)):[];
    el('btcSignals').textContent=hits?[...pending.map(e=>e.side+' à '+clock(e.at*1000,true)+' · bougie en cours'),...notices.map(e=>'Détection '+e.side+' · '+clock(e.at*1000,true)+' · '+usd(e.price))].join(' / ')||'Aucune détection enregistrée sur cette plage.':'';
  }
  function paintChart(){
-   try{render()}catch{svg.replaceChildren();el('btcInfo').textContent='Graphique indisponible';el('btcSignals').textContent=''}
+   try{render()}catch{svg.replaceChildren();el('btcNow').textContent='';el('btcLevels').textContent='';el('btcInfo').textContent='Graphique indisponible';el('btcSignals').textContent=''}
  }
  function toggle(on){
    panel.hidden=!on;el('overview').hidden=on;el('advanced').hidden=on;
@@ -130,7 +133,7 @@ const btcView=(()=>{
  function pick(i){selected=visible[Math.min(visible.length-1,Math.max(0,i))]?.[0];paintChart()}
  if(svg.addEventListener){
    el('goChart').onclick=()=>navigate(true);el('goHome').onclick=()=>navigate(false);
-   el('btcFrames').onclick=e=>{if(!['5m','15m','1h','4h'].includes(e.target.dataset.unit))return;unit=e.target.dataset.unit;choose('btcFrames','unit',unit);back=0;change(0)};
+   el('btcFrames').onclick=e=>{if(!['5m','15m','1h','4h','8h'].includes(e.target.dataset.unit))return;unit=e.target.dataset.unit;choose('btcFrames','unit',unit);back=0;change(0)};
    for(const k of ['btcSR','btcAvg','btcHits','btcVol'])el(k).onchange=paintChart;
    el('btcPlus').onclick=()=>change(-10);el('btcMinus').onclick=()=>change(10);
    el('btcPrev').onclick=()=>change(0,8);el('btcNext').onclick=()=>change(0,-8);
