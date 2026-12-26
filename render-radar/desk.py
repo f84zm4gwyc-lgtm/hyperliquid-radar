@@ -107,6 +107,102 @@ async def poll(app):
         except Exception as exc:logging.warning('J30 rates unavailable %s',type(exc).__name__)
         await asyncio.sleep(300)
 
+# Display only. The existing 15m engine, its alerts and paper portfolios stay separate.
+EIGHT = 28800000
+
+def swing_bars(rows):
+    if len(rows)<150 or any(b['t']%(EIGHT//2) or b['T']+1!=b['t']+EIGHT//2
+        or (i and b['t']!=rows[i-1]['T']+1) for i,b in enumerate(rows)):
+        return []
+    first=int(rows[0]['t']%EIGHT!=0)
+    return [dict(t=a['t'],T=b['T'],o=a['o'],h=max(a['h'],b['h']),
+                 l=min(a['l'],b['l']),c=b['c'],v=a['v']+b['v'])
+            for a,b in zip(rows[first::2],rows[first+1::2])]
+
+def swing_signal(bars):
+    prior=bars[-13:-1]
+    lo=min(b['l'] for b in prior)
+    hi=max(b['h'] for b in prior)
+    b=bars[-1]
+    if b['l']<lo<b['c'] and b['c']>b['o']:return 'LONG'
+    if b['h']>hi>b['c'] and b['c']<b['o']:return 'SHORT'
+    return None
+
+def swing_review(rows, bars):
+    """Independent 21-day replay using closed 4h bars, no persisted account."""
+    from math import floor
+    end = rows[-1]['T']+1
+    start = end-63*EIGHT
+    if bars[0]['t']+15*EIGHT > start:
+        return None
+    signals = {}
+    for i in range(15,len(bars)+1):
+        window = bars[:i]
+        at = window[-1]['T']+1
+        if at < start: continue
+        side = swing_signal(window)
+        if side:
+            signals[at] = (1 if side=='LONG' else -1, swing_distance(window))
+    fee,slip = .00045,.0002
+    total=peak=dd=0
+    free=start
+    daily={}
+    opened=None
+    trades=[]
+    for b in rows:
+        t=b['t']
+        if t < start: continue
+        if opened is None:
+            if (t not in signals or t<free or peak-total>=500 or
+                daily.get(t//86400000,0)-25 < -100): continue
+            s,dist=signals[t]
+            entry=b['o']*(1+s*slip)
+            stop=entry-s*dist
+            fill=stop*(1-s*slip)
+            loss=s*(entry-fill)+fee*(entry+fill)
+            if loss<=0: continue
+            qty=floor(min(25/loss,5000/entry)*1e5)/1e5
+            if qty*entry<500: continue
+            opened=t
+        close=b['T']+1
+        hit=b['l']<=stop if s==1 else b['h']>=stop
+        if hit or close-opened>=21*EIGHT:
+            price=s*min(s*b['o'],s*stop) if hit else b['c']
+            out=price*(1-s*slip)
+            net=qty*(s*(out-entry)-fee*(entry+out))
+            total+=net
+            peak=max(peak,total)
+            dd=max(dd,peak-total)
+            day=close//86400000
+            daily[day]=daily.get(day,0)+net
+            trades.append(dict(at=opened,side='LONG' if s==1 else 'SHORT',net=round(net,2)))
+            free=close+3600000
+            opened=None
+        elif (close-opened)%EIGHT==0:
+            stop=s*max(s*stop,s*b['c']-dist)
+    return dict(start=start,end=end,trades=trades,net=round(total,2),dd=round(dd,2),
+                active=('LONG' if s==1 else 'SHORT') if opened is not None else None,
+                blocked=bool(opened is not None or end<free or peak-total>=500 or
+                             daily.get(end//86400000,0)-25 < -100))
+
+def swing_distance(bars):
+    return sum(max(b['h'],a['c'])-min(b['l'],a['c'])
+               for a,b in zip(bars[-15:-1],bars[-14:]))*1.5/14
+
+def swing_snapshot(rows,indicator):
+    bars=swing_bars(rows)
+    if not bars:return None
+    distance=swing_distance(bars)
+    series=[]
+    for j in range(50,len(bars)+1):
+        window=bars[:j]
+        x=indicator(window)
+        b=window[-1]
+        series.append([b['T']+1,x['k'],x['d'],b['c'],b['o'],b['h'],b['l'],
+                       b['v'],x['rsi'],x['ema20'],x['ema50'],swing_signal(window)])
+    return dict(review=swing_review(rows,bars),at=bars[-1]['T']+1,series=series,side=series[-1][-1],distance=distance,
+                low=min(b['l'] for b in bars[-12:]),high=max(b['h'] for b in bars[-12:]))
+
 def panel(bars,stats,sides,price,ask,cache,indicator):
     series={}
     for tf,rows in bars.items():
@@ -123,7 +219,10 @@ def panel(bars,stats,sides,price,ask,cache,indicator):
     m=bars['15m']
     a=atr(m)
     plans=[profile(bars,stats,s,px) for s,px in zip(sides,(ask,price))]
-    return dict(series=series,plans=plans,band=a*.15)
+    end4=bars['4h'][-1]['T']
+    if cache.get('swing',(None,))[0]!=end4:
+        cache['swing']=(end4,swing_snapshot(bars['4h'],indicator))
+    return dict(series=series,plans=plans,band=a*.15,swing=cache['swing'][1])
 
 HTML=r"""
 <div id="extras" hidden>

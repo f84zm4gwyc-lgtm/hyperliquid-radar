@@ -7,41 +7,55 @@ body{background:#080f16}main,header,footer{max-width:930px}
 #overview{background:linear-gradient(125deg,#142734,#101b26 68%);padding:clamp(16px,3vw,30px);border:1px solid #2b4353;border-radius:20px;margin:0}
 #overview small{display:block}#overview h1{line-height:1.15;margin:6px 0}
 #overview .ticker{text-align:right;font-size:clamp(19px,3vw,29px);letter-spacing:-.03em}
-#verdict{font-size:clamp(29px,5vw,49px);letter-spacing:-.045em;line-height:1.12;margin:6px 0}
+#swingTitle{font-size:clamp(29px,5vw,49px);letter-spacing:-.045em;line-height:1.12;margin:6px 0}
 #why{margin:8px 0 16px;color:#d0dfe8}#overview .amber{color:#ffd089}
-#overview .duo,#simplePlan .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-#overview .lane,#simplePlan .box{padding:14px;background:#0a151e;border-radius:12px;border:1px solid #263d4b}
+#overview .duo,:is(#simplePlan,#swingPlan) .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#overview .lane,:is(#simplePlan,#swingPlan) .box{padding:14px;background:#0a151e;border-radius:12px;border:1px solid #263d4b}
 #overview .lane b{font-size:20px}#overview .lane small{margin-top:5px}
 #overview .bar{height:5px;background:#253643;border-radius:4px;margin:8px 0;overflow:hidden}
 #overview .bar i{display:block;height:100%;background:currentColor}
 #overview .strip{margin-top:15px;padding-top:13px;border-top:1px solid #30414b;font-size:14px}
-#simplePlan .metrics{grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0}
+:is(#simplePlan,#swingPlan) .metrics{grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0}
 #simplePlan b{font-size:20px}#advanced>summary{padding:12px 0;color:#c5dbea;font-size:15px}
 #overview .flag{font-size:11px;letter-spacing:.13em;font-weight:700;color:#aec4d2}
 #overview .lane .hint{font-size:12px}#overview .lane strong{font-size:16px}
 #overview .checkrow{display:flex;justify-content:space-between;font-size:13px;border-bottom:1px solid #223441;padding:6px 0}
-@media(max-width:600px){#simplePlan .metrics{grid-template-columns:1fr 1fr}#overview .lane{padding:10px}#overview .lane b{font-size:17px}#overview .duo{gap:6px}#overview .row{gap:6px}#overview .ticker{text-align:left}#overview .checkrow{font-size:12px}}
+@media(max-width:600px){:is(#simplePlan,#swingPlan) .metrics{grid-template-columns:1fr 1fr}#overview .lane{padding:10px}#overview .lane b{font-size:17px}#overview .duo{gap:6px}#overview .row{gap:6px}#overview .ticker{text-align:left}#overview .checkrow{font-size:12px}}
 </style>
 <section id="overview">
- <div class="row"><div><div class="flag">SIMULATION · BTC PERP</div><h2 id="verdict" aria-live="polite"></h2></div>
- <div><b class="ticker" id="liveQuote"></b><small id="fresh"></small></div></div>
+<div class="row"><div><div class="flag">BTC PERP · REJET 8 H · SIMULATION</div><h2 id="swingTitle" aria-live="polite">Analyse…</h2></div>
+<div><b class="ticker" id="liveQuote"></b><small id="fresh"></small></div></div>
+<p id="swingWhy"></p><div id="swingPlan"></div>
+<div class="duo" id="swingLevels"></div>
+<div class="strip" id="briefMacro"></div>
+<details class="strip"><summary id="reviewTitle">Simulation 8 h · 21 jours</summary>
+<p id="reviewStats"></p><small>Reconstitution glissante à partir des bougies 4 h clôturées, départ à plat avec 10 000 USDC. Entrées théoriques à l’ouverture suivante. Frais et glissement simulés inclus, hors financement et positions ouvertes. Les résultats peuvent changer quand la fenêtre avance. Indépendant de J30 et des alertes 15 min.</small></details>
+<details class="strip"><summary>Règles et résultats du rejet 8 h</summary>
+<p>On compare la dernière bougie clôturée aux 12 précédentes. Pour un LONG, le prix passe sous leur plus bas, clôture au-dessus de ce niveau et termine en hausse. Pour un SHORT, c’est l’inverse.</p>
+<p>Simulation sur 10 000 USDC. Risque cible de 25 USDC, frais de 0,045 % et glissement de 0,02 % par sens inclus. Le financement et les sauts de cours peuvent augmenter la perte. Stop suiveur à 1,5 fois la moyenne des 14 amplitudes vraies, ajusté toutes les 8 h sans jamais l’éloigner. Sortie sous 7 jours, sans objectif fixe.</p>
+<p>Hyperliquid · octobre 2024 à novembre 2026 · 40 gains sur 97 trades (41,2 %), +601 USDC nets simulés, repli maximal observé de 153 USDC. Ce taux historique ne prédit pas le prochain trade.</p>
+<small>Reconstitution avec une seule position, pause de 1 h après sortie et limites de pertes réalisées. Les alertes Slack et navigateur restent sur le moteur 15 min.</small></details>
+<details id="legacy" class="strip"><summary>Alertes 15 min · moteur distinct</summary>
+
+ <div class="row"><div><div class="flag">STRATÉGIE 15 MIN</div><h2 id="verdict" aria-live="polite"></h2></div>
+</div>
  <p id="why"></p><div id="simplePlan"></div>
  <div class="duo" id="lanes"></div>
  <details><summary>Quels critères sont validés ?</summary><div id="simpleChecks"></div>
  <small>Chaque barre compte les critères cochés. Certains se recoupent. Le Stoch RSI est indicatif. Une entrée exige la structure, la confirmation 1 h, le contrôle du prix et du risque, puis le volume ou la tendance 4 h.</small></details>
- <div class="strip" id="briefMacro"></div>
+
  <div class="strip"><b id="odds"></b><small id="sample"></small>
  <details><summary>Résultats et limites du test</summary>
  Hyperliquid · 22 octobre au 19 décembre 2026 · variante E au marché, stop ATR et cible 2,5 R, 12 h maximum.
  12 gains nets sur 38, soit +10,15 USDC et −14,85 sans le meilleur trade. Risque simulé de 10 USDC, frais et glissement inclus, hors financement et liquidation. Clôture 5 min approximée par la clôture 15 min. Résultats exploratoires, trop peu de cas pour estimer une probabilité individuelle.</details></div>
  <small class="strip" id="lastSeen"></small>
-</section>
+</details></section>
 <details id="advanced"><summary>Outils avancés et historique</summary>
 """
 JS = r"""
 function briefMacro(m){
  const now=Date.now()/1000;
- if(!Number.isFinite(m?.checked)||Math.abs(now-m.checked)>120)return 'Macro non vérifiée';
+ if(!Array.isArray(m?.events)||!Number.isFinite(m?.checked)||Math.abs(now-m.checked)>120)return 'Macro non vérifiée';
  const events=m.events.filter(e=>e.at>=now-1800&&e.at<=now+43200);
  const partial=m.missing?.length||m.state==='partiel';
  if(!events.length)return partial?'Macro · calendrier incomplet, aucune annonce proche confirmée':'Macro · aucune publication suivie dans les 12 h';
@@ -52,6 +66,46 @@ function currentBars(d){
  return Object.entries({'5m':300000,'15m':900000,'1h':3600000,'4h':14400000})
  .every(([k,n])=>d.closes?.[k]===Math.floor(Date.now()/n)*n);
 }
+function swingView(d){
+ const x=d.desk.swing,step=28800000,now=Date.now(),title=el('swingTitle'),why=el('swingWhy');
+ const plan=el('swingPlan'),levels=el('swingLevels');
+ const review=el('reviewTitle'),info=el('reviewStats');
+ review.textContent='Simulation 8 h · données insuffisantes';info.textContent='';
+ plan.replaceChildren();levels.replaceChildren();title.className='amber';
+ title.textContent='Attendre';document.title='BTC · Rejet 8 h | Radar';
+ if(!x||x.at!==Math.floor(now/step)*step||x.series?.at(-1)?.[0]!==x.at||
+    ![x.low,x.high,x.distance].every(v=>Number.isFinite(v)&&v>0)){
+   why.textContent='Bougies 8 h indisponibles. Aucun scénario affiché.';return
+ }
+ const r=x.review;
+ if(r&&Array.isArray(r.trades)&&r.end===Math.floor(now/14400000)*14400000){
+   review.textContent='21 jours simulés · '+r.trades.length+' trades clôturés · '+num(r.net,2)+' USDC';
+   info.textContent='Du '+clock(r.start,true)+' au '+clock(r.end,true)+' Paris · repli maximal réalisé '+num(r.dd,2)+' USDC · '+(r.active?r.active+' en cours à la dernière clôture':'aucune position à la dernière clôture')+'. '+r.trades.slice(-3).reverse().map(t=>clock(t.at,true)+' '+t.side+' '+num(t.net,2)+' USDC').join(' · ');
+ }
+ const next=clock(x.at+step,true)+' Paris';
+ levels.innerHTML=[['LONG',x.low,'Passage sous ce seuil puis clôture haussière au-dessus'],['SHORT',x.high,'Passage au-dessus puis clôture baissière en dessous']].map(([side,p,label])=>
+ '<div class="lane"><strong class="'+side+'">'+side+'</strong><br><b>'+usd(p)+'</b><small>'+label+'</small></div>').join('');
+ why.textContent='Aucun rejet à '+clock(x.at)+'. Prochaine clôture le '+next+'.';
+ if(!['LONG','SHORT'].includes(x.side))return;
+ if(!r||r.end<x.at||r.blocked){
+   why.textContent='Rejet détecté. '+(r?.active?'Position simulée déjà ouverte.':r?.blocked?'Pause de risque en simulation.':'Historique incomplet.')+' Prochaine clôture le '+next+'.';return
+ }
+ const lag=now-x.at;
+ if(!Number.isFinite(d.checked)||lag>=120000||d.checked*1000<x.at||Math.abs(now-d.checked*1000)>65000){
+   why.textContent='Signal '+x.side+' de '+clock(x.at)+' expiré. Prochaine clôture le '+next+'.';return
+ }
+ const s=x.side==='LONG'?1:-1,px=s>0?d.ask:d.price,entry=px*(1+s*.0002),stop=entry-s*x.distance;
+ const fill=stop*(1-s*.0002),unit=s*(entry-fill)+.00045*(entry+fill);
+ const q=Math.floor(Math.min(25/unit,5000/entry)*1e5)/1e5;
+ if(![px,entry,stop,unit,q].every(v=>Number.isFinite(v)&&v>0)||q*entry<500){
+   why.textContent='Rejet détecté, taille hors limites. Aucun plan simulé.';return
+ }
+ title.textContent=x.side+' · simulation';title.className=x.side;
+ document.title=x.side+' · Rejet 8 h simulé | Radar';
+ why.textContent='Rejet confirmé à '+clock(x.at)+' Paris. Estimation au dernier cours, affichée jusqu’à '+clock(x.at+120000)+'.';
+ plan.innerHTML='<div class="metrics">'+[['Entrée estimée',usd(entry)],['Stop initial',usd(stop)],['Risque estimé',num(q*unit,2)+' USDC'],['Taille',num(q,5)+' BTC'],['Position',num(q*entry,2)+' USDC'],['Marge à ×5',num(q*entry/5,2)+' USDC']].map(([k,v])=>'<div class="box"><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><p>Stop suiveur tous les 8 h · pas de TP fixe · sortie sous 7 jours. Aucun ordre ni suivi automatique.</p>';
+}
+
 function overview(d){
  if(!d||!Number.isFinite(d.mark)||!currentBars(d)||d.desk?.plans?.length!==2)throw Error('Incomplete snapshot');
  const pp=['LONG','SHORT'].map(side=>d.desk.plans.find(p=>p.side===side));
@@ -88,15 +142,17 @@ function overview(d){
  el('odds').textContent=ref&&n<10?'Historique insuffisant · '+n+' cas':num(100*w/n)+' % de trades gagnants · '+w+'/'+n+(ref?' sur ce scénario':' tous scénarios E');
  el('sample').textContent='Cible atteinte '+t+' fois sur '+n+' en simulation historique. Probabilité du prochain trade inconnue. Rentabilité non démontrée.';
  const last=saved(d.history)[0];
- btcView(d);
+ swingView(d);btcView(d);
  el('lastSeen').textContent='Clôture 15 min à '+clock(d.closes['15m'])+' · '+(last?'Dernière détection '+last.side+' le '+clock(last.at*1000,true):'Aucune détection enregistrée')+(d.observation?.missing?' · '+d.observation.missing+' relevés manqués':'')+' · Aucun ordre réel';
 }
 function deepLink(){
- if(window.location?.hash==='#plan')window.history.replaceState(null,'','#overview');
+ if(window.location?.hash==='#plan')el('legacy').open=true;
  if(['#position','#osc','#flow','#macro'].includes(window.location?.hash))el('advanced').open=true;
 }
 deepLink();window.addEventListener('hashchange',deepLink);
 el('plan').addEventListener?.('input',()=>{if(snap&&snap.desk&&currentBars(snap))overview(snap)});
 """
 
-JS += btc_chart.JS
+JS += btc_chart.JS + r'''
+setInterval(()=>{if(snap?.desk&&!el('body').hidden&&el('swingTitle').className!=='amber')swingView(snap)},1000);
+'''
