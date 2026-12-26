@@ -3,6 +3,7 @@ import asyncio
 import desk
 import position
 import focus
+import swing_alerts
 import logging
 import json
 from radar_store import Journal
@@ -241,21 +242,6 @@ async def watch(app):
                 if s:
                     alert = message(data,s)
                     data["text"] = alert.split(" · perte théorique")[0]
-                    day = data["time"][:10]
-                    if hook and data["storage"]!="indisponible" and await asyncio.wait_for(journal.reserve(day),4):
-                        delivery="réception incertaine"
-                        try:
-                            async with session.post(hook,json={"text":alert},allow_redirects=False) as r:
-                                if r.status == 200 and (await r.text()).strip()=="ok":
-                                    delivery="sent"
-                                    data["sent"]=True
-                                else:
-                                    delivery=f"échec HTTP {r.status}"
-                        finally:
-                            await asyncio.wait_for(journal.result(day,delivery),4)
-                            data["failure"]=journal.last_error
-                            if delivery!="sent":
-                                LOG.warning("Slack delivery not confirmed")
                 if not app["short_state"].get("ok") or bool(s) != bool(app["short_state"].get("signal")) or now%300000 < 30000:
                     LOG.info("BTC short check price=%s signal=%s slack=%s",data["price"],bool(s),bool(hook))
             except Exception as exc:
@@ -278,11 +264,14 @@ async def watch(app):
                     monitor.flow(lab_live.PUBLIC.get("flow"))
                 except Exception:
                     LOG.exception("Observation unavailable")
-            if data.get("desk"):
+            if not data.get("desk"):
+                data["failure"]="Suivi 8 h suspendu"
+            else:
                 try:
-                    await asyncio.wait_for(focus.notify(data,journal,session,hook),6)
+                    await asyncio.wait_for(swing_alerts.notify(data,journal,session,hook,bars),10)
                 except Exception as exc:
-                    LOG.warning("Preview not confirmed %s",type(exc).__name__)
+                    LOG.warning("BTC8 unavailable %s",type(exc).__name__)
+                    data["failure"]="Suivi 8 h à vérifier"
                     data["preview_error"]=True
             app["short_state"].clear()
             app["short_state"].update(data)
@@ -349,7 +338,7 @@ el('matrix').innerHTML=Object.entries(d.stats).map(([tf,x])=>{
 const t=x.close>x.ema20&&x.ema20>x.ema50?1:x.close<x.ema20&&x.ema20<x.ema50?-1:0;
 return '<tr><td><b>'+tf+'</b> <small>'+clock(d.closes[tf])+'</small></td><td class="'+(t>0?'up':t<0?'down':'hint')+'">'+(t>0?'Hausse':t<0?'Baisse':'Mixte')+'</td><td>'+num(x.ema20)+'</td><td>'+num(x.ema50)+'</td><td>'+num(x.rsi,1)+'</td><td>'+num(x.rvol,2)+' ×</td><td>'+usd(x.atr)+'</td><td class="'+(x.hist>0?'up':'down')+'">'+num(x.hist,2)+'</td><td>'+num(x.k,1)+' / '+num(x.d,1)+'</td></tr>'}).join('');
 el('history').innerHTML=saved(d.history).map(x=>'<div class="past"><span>'+clock(x.at*1000,true)+'</span><b class="'+x.side+'">'+x.side+'</b><span>Détecté à '+usd(x.price)+'</span><span>Invalidation initiale '+usd(x.stop)+'</span></div>').join('')||'Aucune détection enregistrée.';
-el('state').textContent='● Suivi actif · '+clock(d.checked*1000,true)+' Paris';el('stamp').textContent='Stockage '+d.storage+' · Slack · préalertes & shorts · '+(d.failure|| (d.preview_error?'préalerte non confirmée':d.error?'erreur de transmission':d.storage==='indisponible'?'suspendu':d.slack?'configuré':'non configuré'));
+el('state').textContent='● Suivi actif · '+clock(d.checked*1000,true)+' Paris';el('stamp').textContent='Stockage '+d.storage+' · Slack 8 h · LONG et SHORT · '+(d.failure|| (d.preview_error?'suivi incertain':d.error?'erreur de transmission':d.storage==='indisponible'?'suspendu':d.slack?'configuré':'non configuré'));
 el('stamp').style.color=d.failure||d.error||d.storage==='indisponible'?'#ff8997':'';
 el('body').hidden=false;el('warn').hidden=true
 }

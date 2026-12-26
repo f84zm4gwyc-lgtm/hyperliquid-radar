@@ -29,13 +29,13 @@ body{background:#080f16}main,header,footer{max-width:930px}
 <div class="duo" id="swingLevels"></div>
 <div class="strip" id="briefMacro"></div>
 <details class="strip"><summary id="reviewTitle">Simulation 8 h · 21 jours</summary>
-<p id="reviewStats"></p><small>Reconstitution glissante à partir des bougies 4 h clôturées, départ à plat avec 10 000 USDC. Entrées théoriques à l’ouverture suivante. Frais et glissement simulés inclus, hors financement et positions ouvertes. Les résultats peuvent changer quand la fenêtre avance. Indépendant de J30 et des alertes 15 min.</small></details>
+<p id="reviewStats"></p><small>Reconstitution glissante à partir des bougies 4 h clôturées, départ à plat avec 10 000 USDC. Entrées théoriques à l’ouverture suivante. Frais et glissement simulés inclus, hors financement et positions ouvertes. Les résultats peuvent changer quand la fenêtre avance. Ce bilan historique peut inclure des positions antérieures au lancement des alertes. Il sert de filtre aux nouvelles entrées. Le suivi Slack commence à la confirmation et utilise le cours observé. J30 est indépendant.</small></details>
 <details class="strip"><summary>Règles et résultats du rejet 8 h</summary>
 <p>On compare la dernière bougie clôturée aux 12 précédentes. Pour un LONG, le prix passe sous leur plus bas, clôture au-dessus de ce niveau et termine en hausse. Pour un SHORT, c’est l’inverse.</p>
 <p>Simulation sur 10 000 USDC. Risque cible de 25 USDC, frais de 0,045 % et glissement de 0,02 % par sens inclus. Le financement et les sauts de cours peuvent augmenter la perte. Stop suiveur à 1,5 fois la moyenne des 14 amplitudes vraies, ajusté toutes les 8 h sans jamais l’éloigner. Sortie sous 7 jours, sans objectif fixe.</p>
 <p>Hyperliquid · octobre 2024 à novembre 2026 · 40 gains sur 97 trades (41,2 %), +601 USDC nets simulés, repli maximal observé de 153 USDC. Ce taux historique ne prédit pas le prochain trade.</p>
-<small>Reconstitution avec une seule position, pause de 1 h après sortie et limites de pertes réalisées. Les alertes Slack et navigateur restent sur le moteur 15 min.</small></details>
-<details id="legacy" class="strip"><summary>Alertes 15 min · moteur distinct</summary>
+<small>Reconstitution avec une seule position, pause de 1 h après sortie et limites de pertes réalisées. Slack suit les nouveaux rejets 8 h. Préalerte non confirmée dans la dernière heure après franchissement puis retour, une par jour de Paris maximum. Confirmation dans les deux minutes après clôture, puis suivi du stop et de la sortie. Les notifications facultatives du navigateur restent en 15 min.</small></details>
+<details id="legacy" class="strip"><summary>Analyse 15 min · navigateur uniquement</summary>
 
  <div class="row"><div><div class="flag">STRATÉGIE 15 MIN</div><h2 id="verdict" aria-live="polite"></h2></div>
 </div>
@@ -79,31 +79,29 @@ function swingView(d){
  }
  const r=x.review;
  if(r&&Array.isArray(r.trades)&&r.end===Math.floor(now/14400000)*14400000){
-   review.textContent='21 jours simulés · '+r.trades.length+' trades clôturés · '+num(r.net,2)+' USDC';
+   review.textContent='21 jours simulés · '+r.trades.length+(r.trades.length===1?' trade clôturé · ':' trades clôturés · ')+num(r.net,2)+' USDC';
    info.textContent='Du '+clock(r.start,true)+' au '+clock(r.end,true)+' Paris · repli maximal réalisé '+num(r.dd,2)+' USDC · '+(r.active?r.active+' en cours à la dernière clôture':'aucune position à la dernière clôture')+'. '+r.trades.slice(-3).reverse().map(t=>clock(t.at,true)+' '+t.side+' '+num(t.net,2)+' USDC').join(' · ');
  }
  const next=clock(x.at+step,true)+' Paris';
  levels.innerHTML=[['LONG',x.low,'Passage sous ce seuil puis clôture haussière au-dessus'],['SHORT',x.high,'Passage au-dessus puis clôture baissière en dessous']].map(([side,p,label])=>
  '<div class="lane"><strong class="'+side+'">'+side+'</strong><br><b>'+usd(p)+'</b><small>'+label+'</small></div>').join('');
  why.textContent='Aucun rejet à '+clock(x.at)+'. Prochaine clôture le '+next+'.';
- if(!['LONG','SHORT'].includes(x.side))return;
- if(!r||r.end<x.at||r.blocked){
-   why.textContent='Rejet détecté. '+(r?.active?'Position simulée déjà ouverte.':r?.blocked?'Pause de risque en simulation.':'Historique incomplet.')+' Prochaine clôture le '+next+'.';return
+ const w=d.watch8,p=w?.position,e=w?.event;
+ if(!w){why.textContent='Suivi 8 h indisponible. Aucun plan affiché.';return}
+ if(p){
+   const fresh=now-p.at<120000&&now>=p.at;
+   title.className=p.side;title.textContent=p.side+(fresh?' · simulation':' · suivi simulé');
+   document.title=p.side+' · Simulation 8 h | Radar';
+   why.textContent='Entrée simulée le '+clock(p.opened,true)+' Paris. '+(fresh?'Rejet confirmé.':'Position déjà ouverte, aucune nouvelle entrée.')+' Prochaine clôture le '+next+'.';
+   plan.innerHTML='<div class="metrics">'+[['Entrée estimée',num(p.entry,2)+' $'],['Stop actuel',num(p.stop,2)+' $'],['Stop initial',num(p.initial,2)+' $'],['Risque initial',num(p.risk,2)+' USDC'],['Taille',num(p.qty,5)+' BTC'],['Position',num(p.qty*p.entry,2)+' USDC'],['Marge à ×5',num(p.qty*p.entry/5,2)+' USDC']].map(([k,v])=>'<div class="box"><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><p>Stop suiveur 8 h · sans TP fixe · fin au plus tard le '+clock(p.deadline,true)+' Paris. Aucun ordre réel.</p>';
+ }else if(e?.kind==='Préalerte'&&e.at>=x.at){
+   why.textContent='Préalerte '+e.side+' du '+clock(e.at)+' · '+e.body;
+ }else if(e?.kind==='Sortie'&&now-e.at<step){
+   why.textContent='Sortie simulée '+e.side+' · '+e.body+' Prochaine clôture le '+next+'.';
+ }else if(x.side){
+   why.textContent='Rejet '+x.side+' à '+clock(x.at)+' · '+(r?.blocked?'Simulation 21 jours occupée ou en pause.':'Aucune nouvelle entrée retenue.')+' Prochaine clôture le '+next+'.';
  }
- const lag=now-x.at;
- if(!Number.isFinite(d.checked)||lag>=120000||d.checked*1000<x.at||Math.abs(now-d.checked*1000)>65000){
-   why.textContent='Signal '+x.side+' de '+clock(x.at)+' expiré. Prochaine clôture le '+next+'.';return
- }
- const s=x.side==='LONG'?1:-1,px=s>0?d.ask:d.price,entry=px*(1+s*.0002),stop=entry-s*x.distance;
- const fill=stop*(1-s*.0002),unit=s*(entry-fill)+.00045*(entry+fill);
- const q=Math.floor(Math.min(25/unit,5000/entry)*1e5)/1e5;
- if(![px,entry,stop,unit,q].every(v=>Number.isFinite(v)&&v>0)||q*entry<500){
-   why.textContent='Rejet détecté, taille hors limites. Aucun plan simulé.';return
- }
- title.textContent=x.side+' · simulation';title.className=x.side;
- document.title=x.side+' · Rejet 8 h simulé | Radar';
- why.textContent='Rejet confirmé à '+clock(x.at)+' Paris. Estimation au dernier cours, affichée jusqu’à '+clock(x.at+120000)+'.';
- plan.innerHTML='<div class="metrics">'+[['Entrée estimée',usd(entry)],['Stop initial',usd(stop)],['Risque estimé',num(q*unit,2)+' USDC'],['Taille',num(q,5)+' BTC'],['Position',num(q*entry,2)+' USDC'],['Marge à ×5',num(q*entry/5,2)+' USDC']].map(([k,v])=>'<div class="box"><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><p>Stop suiveur tous les 8 h · pas de TP fixe · sortie sous 7 jours. Aucun ordre ni suivi automatique.</p>';
+ if(d.failure)why.textContent+=' '+d.failure+'.';
 }
 
 function overview(d){
