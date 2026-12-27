@@ -145,5 +145,14 @@ def main():
     parser.add_argument('--events',default='radar-audit/data/watch_only.jsonl',type=Path)
     args=parser.parse_args()
     print(json.dumps(run(args.observations,args.events),ensure_ascii=False))
+    # Independent public metadata only. Never block observation archival.
+    if args.observations == Path('radar-audit/data/observations.jsonl'):
+        try:
+            import sys
+            sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'render-radar'))
+            from bls_archive import publish
+            publish(args.observations.with_name('bls.json'),int(datetime.now(timezone.utc).timestamp()))
+        except Exception as exc:
+            print('BLS archive unavailable:',type(exc).__name__,getattr(exc,'code',''))
 
 if __name__=='__main__':main()

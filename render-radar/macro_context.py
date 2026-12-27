@@ -1,4 +1,5 @@
 """Read-only US event risk. No order, strategy, notification or account calls."""
+import bls_archive
 import asyncio,csv,io,logging,math,re,time
 from datetime import datetime,timedelta
 from html.parser import HTMLParser
@@ -29,7 +30,11 @@ def backup():
     for date in dates:
         d=datetime.strptime(date+'1400','%Y%m%d%H%M').replace(tzinfo=NY)
         yield event('Fed','FOMC',d,'https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm','reference')
-    for src,key,date in [('BEA','GDP','202612230830'),('BEA','PCE','202612230830'),('Fed','MIN','202612301400'),('BLS','JOLTS','202701051000'),('BLS','NFP','202701080830'),('BLS','CPI','202701130830'),('BLS','PPI','202701140830')]:
+    for src,key,date in [('BEA','GDP','202612230830'),('BEA','PCE','202612230830'),('Fed','MIN','202612301400'),('BLS','JOLTS','202701051000'),('BLS','NFP','202701080830'),('BLS','CPI','202701130830'),('BLS','PPI','202701140830'),
+                         ('BLS','JOLTS','202702021000'),('BLS','NFP','202702050830'),
+                         ('BLS','CPI','202702110830'),('BLS','PPI','202702120830'),
+                         ('BLS','NFP','202703050830'),('BLS','JOLTS','202703091000'),
+                         ('BLS','CPI','202703100830'),('BLS','PPI','202703120830')]:
         d=datetime.strptime(date,'%Y%m%d%H%M').replace(tzinfo=NY)
         yield event(src,key,d,url(src,d),'reference')
 
@@ -101,24 +106,48 @@ ICS = BLS + 'news_release/bls.ics'
 
 
 def ical(raw):
-    text = re.sub(r'\r?\n[ \t]', '', raw.decode('utf-8-sig')).replace('\r','')
-    if 'END:VCALENDAR' not in text:
-        raise ValueError('incomplete calendar')
-    result = []
-    for block in re.findall(r'BEGIN:VEVENT\n(.*?)END:VEVENT', text, re.S):
-        if re.search(r'^STATUS:(CANCELLED|TENTATIVE)', block, re.M | re.I):
-            continue
-        name = re.search(r'^SUMMARY(?:;[^:\n]*)?:(.+)$', block, re.M)
-        date = re.search(r'^DTSTART(?:;TZID="?(America/New_York|US/Eastern|Eastern Standard Time)"?)?:(\d{8}T\d{6})(Z?)$', block, re.M)
-        if not name or not date or (date[1] and date[3]):
-            continue
-        when = datetime.strptime(date[2], '%Y%m%dT%H%M%S').replace(tzinfo=ZoneInfo('UTC') if date[3] else NY)
-        for key, pattern in KEYS['BLS'].items():
-            if re.match(pattern+r'\b', name[1].strip(), re.I):
-                result.append(event('BLS',key,when,ICS))
-    if not result:
-        raise ValueError('no recognized events')
-    return result
+    return [event('BLS',key,datetime.fromtimestamp(ts,NY),ICS) for key,ts in bls_archive.parse(raw)]
+
+
+TREASURY='https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value_month='
+
+def treasury(pages,now):
+    from xml.etree import ElementTree as ET
+    rows=['DATE,DGS2,DGS10']
+    for raw in pages:
+        if b'<!' in raw.upper() and (b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper()):
+            raise ValueError('unsafe XML')
+        for entry in ET.fromstring(raw).iter():
+            if entry.tag.split('}')[-1]!='properties':continue
+            fields={v.tag.split('}')[-1]:v.text for v in entry}
+            if all(fields.get(k) for k in ('NEW_DATE','BC_2YEAR','BC_10YEAR')):
+                rows.append(','.join([fields['NEW_DATE'][:10],fields['BC_2YEAR'],fields['BC_10YEAR']]))
+    return dict(rates('\n'.join(rows).encode(),now),provider='U.S. Treasury')
+
+
+async def fallback_rates(session,now):
+    pages=[]
+    for date in (now,now.replace(day=1)-timedelta(days=1)):
+        try:
+            pages.append(await fetch(session,TREASURY+date.strftime('%Y%m')))
+            return treasury(pages,now)
+        except (ValueError,IndexError):
+            if now.day>7:raise
+    raise ValueError('missing yields')
+
+
+async def archive(session,jobs):
+    if not any(src=='BLS' and not CACHE[src,link][2] for src,d,link in jobs):return
+    try:
+        ts,items=bls_archive.validate(await fetch(session,bls_archive.ARCHIVE),time.time())
+        for src,d,link in jobs:
+            if src!='BLS' or CACHE[src,link][2] or CACHE[src,link][0]>=ts:continue
+            rows=[event('BLS',key,datetime.fromtimestamp(t,NY),ICS,'cache') for key,t in items
+                  if datetime.fromtimestamp(t,NY).strftime('%Y%m')==d.strftime('%Y%m')]
+            if rows:CACHE[src,link]=(ts,rows,False)
+        LOG.info('MACRO BLS archive ts=%d',ts)
+    except Exception as exc:
+        LOG.info('MACRO BLS archive unavailable %s',type(exc).__name__)
 
 
 async def update():
@@ -134,6 +163,14 @@ async def update():
                 data=await asyncio.to_thread(rates,raw,datetime.now(NY)) if src=='FRED' else await asyncio.to_thread(parse_schedule,raw,src,d,link)
                 CACHE[key]=(int(time.time()),data,True)
             except Exception as exc:
+                if src=='FRED':
+                    try:
+                        result=await fallback_rates(session,datetime.now(NY))
+                        CACHE[key]=(int(time.time()),result,True)
+                        LOG.info('MACRO Treasury date=%s',result['date'])
+                        return
+                    except Exception as err:
+                        LOG.info('MACRO Treasury unavailable %s',type(err).__name__)
                 at,data,_=CACHE.get(key,(0,[],False))
                 CACHE[key]=(at,data,False)
                 LOG.info('MACRO source %s %s %s',src,d.strftime('%Y-%m'),str(exc)[:50])
@@ -150,6 +187,7 @@ async def update():
                         LOG.info('MACRO BLS iCal %s events=%d',d.strftime('%Y-%m'),len(rows))
             except Exception as exc:
                 LOG.info('MACRO BLS iCal unavailable %s',type(exc).__name__)
+            await archive(session,jobs)
     for k in set(CACHE)-{(s,l) for s,d,l in jobs}:del CACHE[k]
 
 def summary(now):
@@ -165,10 +203,14 @@ def summary(now):
         if not 0<=age<86400:continue
         for item in items:
             if -1800<=item['at']-now<=60*86400:
-                events[item['key'],item['at']]=dict(item,quality='live' if live else 'cache')
+                events[item['key'],item['at']]=dict(item,quality='live' if live else 'cache',observed=at)
                 if live:sources[src]=max(at,sources.get(src,0))
     for item in backup():
         if not -1800<=item['at']-now<=60*86400:continue
+        if item['source']=='BLS':
+            link=url('BLS',datetime.fromtimestamp(item['at'],NY))
+            seen,rows,ok=CACHE.get(('BLS',link),(0,[],False))
+            if ok and 0<=now-seen<3600 and any(e['key']==item['key'] for e in rows):continue
         if any(x['key']==item['key'] and abs(x['at']-item['at'])<14*86400 for x in events.values()):continue
         events[item['key'],item['at']]=item
     ordered=sorted(events.values(),key=lambda x:x['at'])
