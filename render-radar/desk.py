@@ -262,7 +262,7 @@ HTML=r"""
 #rawV4{padding:10px 0;color:#a6bbc5}
 @media(max-width:540px){#extras .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#extras .box{padding:10px}#extras #lead{padding:14px}}
 </style>
-<nav id="tabs"><button data-tab="plan" aria-pressed="true">Plan de trade</button><button data-tab="position" aria-pressed="false">Ma position</button><button data-tab="osc">Stoch RSI</button><button data-tab="macro">BTC &amp; macro</button><button data-tab="flow" aria-pressed="false">Liquidité</button><button id="notify">Activer les alertes navigateur</button></nav>
+<nav id="tabs"><button data-tab="plan" aria-pressed="true">Étude 15 min · hors alertes</button><button data-tab="position" aria-pressed="false">Ma position</button><button data-tab="osc">Stoch RSI</button><button data-tab="macro">BTC &amp; macro</button><button data-tab="flow" aria-pressed="false">Liquidité</button><button id="notify">Activer les alertes 8 h</button></nav>
 <div id="flash" role="status" class="gold"></div>
 """+position.HTML+r"""
 <section id="osc" hidden>
@@ -469,18 +469,16 @@ function paint(){
 function showDesk(d){
  snap=d;observation(d);el('extras').hidden=!d.desk;if(!d.desk)return;
  paint();
- const s=d.sides.find(x=>x.active),preview=d.desk.plans.find(x=>x.early),x=s||preview;
- const label=s?'Détection V4':'Préalerte · attendre';
- el('flash').textContent=x&&tab!=='plan'?'Simulation · '+label+' '+x.side+' · Consulte le plan.':'';
- if(x&&alerts&&Notification.permission==='granted'){
- const key=s?'btc42-signal':'btc42-preview',id=d.closes['15m'],now=Date.now();
+ const e=d.watch8?.event,now=Date.now();
+ el('flash').textContent='';
+ if(!alerts||!e||!d.decision8||d.preview_error||now<e.at||now-e.at>=120000||!currentBars(d))return;
+ if(e.kind==='Confirmation'&&!entryLive(d,now))return;
+ const key='btc8-last-event';
  try{
- const last=Number(localStorage.getItem(key)||0),day=t=>new Date(t).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris'});
- if(id-last>=(s?3600000:28800000)&&(s||(day(last)!==day(id)&&now-id<300000))){
- const note=new Notification('Simulation BTC · '+label+' '+x.side,{tag:key,body:(s?s.note:preview.label)+' · Voir le plan et ses risques.'});
- note.onclick=()=>{window.focus();el('tabs').querySelector('[data-tab="plan"]').click()};
- localStorage.setItem(key,String(id))}}catch{el('notify').textContent='Notifications indisponibles'}
- }
+ if(Notification.permission==='granted'&&Number(localStorage.getItem(key)||0)<e.at){
+ const note=new Notification('Simulation BTC 8 h · '+e.kind+' '+e.side,{tag:key,body:e.body});
+ note.onclick=()=>{window.focus();el('overview').scrollIntoView()};
+ localStorage.setItem(key,String(e.at))}}catch{el('notify').textContent='Notifications indisponibles'}
 }
 el('tabs').onclick=e=>{const t=e.target.dataset.tab;if(!tabNames.includes(t))return;tab=t;window.history.replaceState(null,'','#'+t);el('flash').textContent='';choose('tabs','tab',t);for(const x of tabNames)el(x).hidden=x!==t;paint()};
 el('frames').onclick=e=>{if(e.target.dataset.tf){tf=e.target.dataset.tf;choose('frames','tf',tf);graph()}};
