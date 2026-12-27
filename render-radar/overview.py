@@ -29,15 +29,14 @@ body{background:#080f16}main,header,footer{max-width:930px}
 <div class="duo" id="swingLevels"></div>
 <div class="strip" id="briefMacro"></div>
 <details class="strip"><summary id="reviewTitle">Simulation 8 h · 21 jours</summary>
-<p id="reviewStats"></p><small>Reconstitution glissante à partir des bougies 4 h clôturées, départ à plat avec 10 000 USDC. Entrées théoriques à l’ouverture suivante. Frais et glissement simulés inclus, hors financement et positions ouvertes. Les résultats peuvent changer quand la fenêtre avance. Ce bilan historique peut inclure des positions antérieures au lancement des alertes. Il sert de filtre aux nouvelles entrées. Le suivi Slack commence à la confirmation et utilise le cours observé. J30 est indépendant.</small></details>
+<p id="reviewStats"></p><small>Reconstitution glissante à partir des bougies 4 h clôturées, départ à plat avec 10 000 USDC. Entrées théoriques à l’ouverture suivante. Frais et glissement simulés inclus, hors financement et positions ouvertes. Les résultats peuvent changer quand la fenêtre avance. Ce bilan historique peut inclure des positions antérieures au lancement des alertes. Ce témoin ne pilote aucune entrée. Le suivi Slack commence à la confirmation et utilise le cours observé. J30 est indépendant.</small></details>
 <details class="strip"><summary>Règles et résultats du rejet 8 h</summary>
 <p>On compare la dernière bougie clôturée aux 12 précédentes. Pour un LONG, le prix passe sous leur plus bas, clôture au-dessus de ce niveau et termine en hausse. Pour un SHORT, c’est l’inverse.</p>
-<p>Simulation sur 10 000 USDC. Risque cible de 25 USDC, frais de 0,045 % et glissement de 0,02 % par sens inclus. Le financement et les sauts de cours peuvent augmenter la perte. Stop suiveur à 1,5 fois la moyenne des 14 amplitudes vraies, ajusté toutes les 8 h sans jamais l’éloigner. Sortie sous 7 jours, sans objectif fixe.</p>
-<p>Hyperliquid · octobre 2024 à novembre 2026 · 40 gains sur 97 trades (41,2 %), +601 USDC nets simulés, repli maximal observé de 153 USDC. Ce taux historique ne prédit pas le prochain trade.</p>
-<small>Reconstitution avec une seule position, pause de 1 h après sortie et limites de pertes réalisées. Slack suit les nouveaux rejets 8 h. Préalerte non confirmée dans la dernière heure après franchissement puis retour, une par jour de Paris maximum. Confirmation dans les deux minutes après clôture, puis suivi du stop et de la sortie. Les notifications facultatives du navigateur restent en 15 min.</small></details>
-<details id="legacy" class="strip"><summary>Analyse 15 min · navigateur uniquement</summary>
+<p>Simulation sur 10 000 USDC. Risque cible de 25 USDC, frais de 0,045 % et glissement de 0,02 % par sens inclus. Le financement et les sauts de cours peuvent augmenter la perte. Le rejet 8 h fixe le sens pour les 8 h suivantes. On attend une rupture après rejet ou un retour après cassure sur 15 min, une confirmation 1 h et le contrôle 5 min. Stop technique fixe et premier pivot comme cible. Ratio gain/risque net minimal 1,5. Entrée valable au plus deux minutes après la clôture 15 min et uniquement tant que les contrôles restent valides.</p>
+<small>Une seule position simulée, ×5, sortie au TP, au SL ou sous 7 jours. Pause de 1 h après sortie. Préalerte facultative, une par jour maximum. Le suivi des entrées est distinct du témoin historique. Les prix et les coûts sont estimés.</small></details>
+<details id="legacy" class="strip"><summary>Diagnostic 15 min · aucune entrée autonome</summary>
 
- <div class="row"><div><div class="flag">STRATÉGIE 15 MIN</div><h2 id="verdict" aria-live="polite"></h2></div>
+ <div class="row"><div><div class="flag">DIAGNOSTIC SEUL · 15 MIN</div><h2 id="verdict" aria-live="polite"></h2></div>
 </div>
  <p id="why"></p><div id="simplePlan"></div>
  <div class="duo" id="lanes"></div>
@@ -66,6 +65,12 @@ function currentBars(d){
  return Object.entries({'5m':300000,'15m':900000,'1h':3600000,'4h':14400000})
  .every(([k,n])=>d.closes?.[k]===Math.floor(Date.now()/n)*n);
 }
+function entryLive(d,now){
+ const p=d.watch8?.position,e=d.watch8?.event;
+ return d.ok===true&&d.storage==='partagé'&&e?.kind==='Confirmation'&&e.side===p?.side&&p.opened===e.at&&p.ratio>=1.5
+ &&now>=d.decision8?.at&&now-d.decision8.at<=45000&&d.decision8.version===2&&d.decision8.valid&&!d.preview_error&&currentBars(d)
+ &&now>=d.quote_ms&&now-d.quote_ms<=45000&&now<d.watch8?.position?.until;
+}
 function swingView(d){
  const x=d.desk.swing,step=28800000,now=Date.now(),title=el('swingTitle'),why=el('swingWhy');
  const plan=el('swingPlan'),levels=el('swingLevels');
@@ -79,7 +84,7 @@ function swingView(d){
  }
  const r=x.review;
  if(r&&Array.isArray(r.trades)&&r.end===Math.floor(now/14400000)*14400000){
-   review.textContent='21 jours simulés · '+r.trades.length+(r.trades.length===1?' trade clôturé · ':' trades clôturés · ')+num(r.net,2)+' USDC';
+   review.textContent='Ancien modèle · 21 jours simulés · '+r.trades.length+(r.trades.length===1?' trade clôturé · ':' trades clôturés · ')+num(r.net,2)+' USDC';
    info.textContent='Du '+clock(r.start,true)+' au '+clock(r.end,true)+' Paris · repli maximal réalisé '+num(r.dd,2)+' USDC · '+(r.active?r.active+' en cours à la dernière clôture':'aucune position à la dernière clôture')+'. '+r.trades.slice(-3).reverse().map(t=>clock(t.at,true)+' '+t.side+' '+num(t.net,2)+' USDC').join(' · ');
  }
  const next=clock(x.at+step,true)+' Paris';
@@ -87,19 +92,28 @@ function swingView(d){
  '<div class="lane"><strong class="'+side+'">'+side+'</strong><br><b>'+usd(p)+'</b><small>'+label+'</small></div>').join('');
  why.textContent='Aucun rejet à '+clock(x.at)+'. Prochaine clôture le '+next+'.';
  const w=d.watch8,p=w?.position,e=w?.event;
- if(!w){why.textContent='Suivi 8 h indisponible. Aucun plan affiché.';return}
+ if(!w||!d.decision8||d.preview_error){why.textContent='Suivi 8 h indisponible. Aucun plan affiché.';return}
  if(p){
-   const fresh=now-p.at<120000&&now>=p.at;
-   title.className=p.side;title.textContent=p.side+(fresh?' · simulation':' · suivi simulé');
+   const fresh=entryLive(d,now);
+   title.className=p.side;title.textContent=fresh?'Entrée validée · '+p.side:'Suivi simulé · '+p.side;
    document.title=p.side+' · Simulation 8 h | Radar';
-   why.textContent='Entrée simulée le '+clock(p.opened,true)+' Paris. '+(fresh?'Rejet confirmé.':'Position déjà ouverte, aucune nouvelle entrée.')+' Prochaine clôture le '+next+'.';
-   plan.innerHTML='<div class="metrics">'+[['Entrée estimée',num(p.entry,2)+' $'],['Stop actuel',num(p.stop,2)+' $'],['Stop initial',num(p.initial,2)+' $'],['Risque initial',num(p.risk,2)+' USDC'],['Taille',num(p.qty,5)+' BTC'],['Position',num(p.qty*p.entry,2)+' USDC'],['Marge à ×5',num(p.qty*p.entry/5,2)+' USDC']].map(([k,v])=>'<div class="box"><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><p>Stop suiveur 8 h · sans TP fixe · fin au plus tard le '+clock(p.deadline,true)+' Paris. Aucun ordre réel.</p>';
+   why.textContent='Entrée simulée le '+clock(p.opened,true)+' Paris. '+(fresh?p.reason+' · '+p.confirm+'. Validité maximale jusqu’à '+clock(p.until,true)+' Paris.':'Position déjà ouverte, aucune nouvelle entrée.')+' Prochaine clôture le '+next+'.';
+   plan.innerHTML='<div class="metrics">'+[['Entrée estimée',num(p.entry,2)+' $'],['Stop actuel',num(p.stop,2)+' $'],...(p.target?[[ 'TP',num(p.target,2)+' $'],[p.side==='LONG'?'Prix maximal':'Prix minimal',num(p.limit,2)+' $'],['Ratio net initial',num(p.ratio,2)],['Gain cible',num(p.reward,2)+' USDC']]:[['Stop initial',num(p.initial,2)+' $']]),['Risque initial',num(p.risk,2)+' USDC'],['Taille',num(p.qty,5)+' BTC'],['Position',num(p.qty*p.entry,2)+' USDC'],['Marge à ×5',num(p.qty*p.entry/5,2)+' USDC']].map(([k,v])=>'<div class="box"><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><p>Fin au plus tard le '+clock(p.deadline,true)+' Paris. Aucun ordre réel.</p>';
+ }else if(d.wait8){
+   why.textContent=(x.side?'Biais '+x.side+' · ':'')+d.wait8;
+ }else if(e?.kind==='Invalidation'&&now-e.at<step){
+   title.textContent='Invalidation · '+e.side;why.textContent=e.body;
  }else if(e?.kind==='Préalerte'&&e.at>=x.at){
-   why.textContent='Préalerte '+e.side+' du '+clock(e.at)+' · '+e.body;
+   title.textContent='Préalerte · '+e.side;why.textContent='Préalerte '+e.side+' du '+clock(e.at)+' · '+e.body;
  }else if(e?.kind==='Sortie'&&now-e.at<step){
    why.textContent='Sortie simulée '+e.side+' · '+e.body+' Prochaine clôture le '+next+'.';
  }else if(x.side){
-   why.textContent='Rejet '+x.side+' à '+clock(x.at)+' · '+(r?.blocked?'Simulation 21 jours occupée ou en pause.':'Aucune nouvelle entrée retenue.')+' Prochaine clôture le '+next+'.';
+   why.textContent='Rejet '+x.side+' à '+clock(x.at)+' · '+'Aucune nouvelle entrée retenue.'+' Prochaine clôture le '+next+'.';
+ }
+ if(w.closed?.length){
+   const t=w.closed.at(-1),line=document.createElement('small');
+   line.textContent='Dernière sortie simulée · '+clock(t.closed,true)+' · '+t.side+' · '+t.outcome+' · '+num(t.net,2)+' USDC nets hors financement';
+   plan.append(line);
  }
  if(d.failure)why.textContent+=' '+d.failure+'.';
 }

@@ -199,6 +199,7 @@ async def watch(app):
                     now = int(time.time()*1000)
                 bars = {tf: await closed(session,tf,now,cache) for tf in ("5m","15m","1h","4h")}
                 price = verified_bid(engine, time.time())
+                data["quote_ms"]=int(datetime.fromisoformat(engine.book["BTC"]["observed_at"]).timestamp()*1000)
                 if int(time.time())//300 != now//300000:
                     raise ValueError("boundary")
                 stats = {tf:indicators(b) for tf,b in bars.items()}
@@ -285,6 +286,12 @@ async def status(request):
     elif data.get("ok"):
         import lab_live
         data=dict(data,news=desk.news(),market=lab_live.PUBLIC)
+        if 'decision8' in data:
+            now=int(time.time()*1000)
+            valid=(not data.get('preview_error') and data['decision8']['valid']
+                   and 0<=now-data['quote_ms']<=45000
+                   and swing_alerts.eligible(data.get('watch8',{}).get('position'),data,now))
+            data['decision8']=dict(data['decision8'],valid=valid)
     return web.json_response(data,headers={"Cache-Control":"no-store"})
 
 async def live(request):
@@ -300,10 +307,10 @@ svg{width:100%;height:100px;display:block}.tag{color:var(--muted);border:1px sol
 article.active{border-color:currentColor}article.active .tag{background:currentColor;border:0}article.active .tag b{color:#0a141b}article p{color:#eff6fa;margin:10px 0 4px}article strong{letter-spacing:1px;font-size:18px}.scroll{overflow-x:auto}table{width:100%;text-align:right;border-collapse:collapse;white-space:nowrap}th,td{padding:10px 9px;border-bottom:1px solid var(--line)}th{font-size:12px;color:var(--muted);font-weight:550}td:first-child,th:first-child{text-align:left;padding-left:0}tr:last-child td{border:0}.past{display:flex;flex-wrap:wrap;gap:14px;border-top:1px solid var(--line);padding:10px 0}footer{padding-bottom:20px}details{margin-top:12px;color:var(--muted);font-size:13px}summary{cursor:pointer}#warn{padding:20px;border:1px solid #b68b49;color:#f0c788;border-radius:12px}#state{font-size:13px}#stamp{color:var(--muted)}
 @media(max-width:740px){main,header,footer{padding-inline:12px}.hero,.sides{grid-template-columns:1fr;gap:0}.hero{gap:15px}section,article{padding:14px}td,th{padding:8px 6px}svg{height:80px}}
 </style>
-<header><b><span class="up">◉</span> RADAR BTC · V4.2  <small> / Hyperliquid</small></b><span id="state"></span></header>
+<header><b><span class="up">◉</span> RADAR BTC · 8 H  <small> / Hyperliquid</small></b><span id="state"></span></header>
 <main><div id="warn">Synchronisation des bougies…</div><div id="body" hidden>
 """+overview.HTML+r"""
-<section style="border-color:#8e6636;padding:12px 18px"><b style="color:#ffcb83">Simulation uniquement · Résultats historiques négatifs</b>
+<section style="border-color:#8e6636;padding:12px 18px"><b style="color:#ffcb83">Ancien modèle 15 min · résultats historiques négatifs</b>
 <details><summary>Test du 22 octobre au 19 décembre 2026 · Voir les hypothèses</summary>
 Premier short quotidien admissible, 6 gains nets sur 28 et −526,75 USDC cumulés. Longs et shorts sans chevauchement, 14 gains nets sur 60 et −930,51 USDC. Simulations distinctes. Sur 28 shorts, 13 ont atteint le premier pivot sans couvrir les coûts estimés. Aucune des cinq variantes testées n’a dégagé de bénéfice sur les deux périodes (octobre–novembre et décembre). Exposition fixe de 10 000 USDC renouvelée, sans limite de capital. Entrée à l’ouverture suivante, premier pivot, invalidation prioritaire, sortie après 4 h maximum. Frais 0,045 % et glissement 0,02 % par côté. Hors financement et liquidations. Clôture 5 min représentée par la clôture 15 min à la même échéance. Carnet historique non disponible.</details></section>
 <section class="hero"><div><small>BTC / USDC · PERPÉTUEL</small><h1 id="price"></h1><div id="quote" class="hint"></div></div>
