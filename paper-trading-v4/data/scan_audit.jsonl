@@ -1818,3 +1818,4 @@
 {"scanned_at_utc": "2026-12-31T18:34:22.663359Z", "source_snapshot_at_utc": "2026-12-31T18:34:22.570000+00:00", "fresh_enough": true, "created_hypotheses": [], "suppressed_by_active_plan": true, "paper_only": true, "validated_trades": 0}
 {"scanned_at_utc": "2026-12-31T23:51:32.576149Z", "source_snapshot_at_utc": "2026-12-31T23:51:32.468000+00:00", "fresh_enough": true, "created_hypotheses": [], "suppressed_by_active_plan": true, "paper_only": true, "validated_trades": 0}
 {"scanned_at_utc": "2026-12-31T23:59:51.199315Z", "source_snapshot_at_utc": "2026-12-31T23:59:51.038000+00:00", "fresh_enough": true, "created_hypotheses": [], "suppressed_by_active_plan": true, "paper_only": true, "validated_trades": 0}
+{"scanned_at_utc": "2027-01-01T04:07:47.711288Z", "source_snapshot_at_utc": "2027-01-01T04:07:47.641000+00:00", "fresh_enough": true, "created_hypotheses": [], "suppressed_by_active_plan": true, "paper_only": true, "validated_trades": 0}
